@@ -1,0 +1,134 @@
+# Trajectory Framework: Phased Plan (interim)
+
+**Status:** interim plan as of 2026-12-03. It will change as the work evolves. Each phase is outlined here and planned in detail ("zoomed in") when we start it. Decisions and background are in `notes/notes01.md` and `notes/notes02.md`.
+
+Working style: build-and-explain (`docs/02-learning-mode-agreement.md`). You own the verifiers and the evaluation.
+
+**Open:** how this relates to `docs/01-self-improvement-roadmap.md` (the 9-week math/GRPO plan): replaced, paused or run in parallel.
+
+---
+
+## Goal
+
+Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
+
+1. **creates environments** (apps in Docker) and **tasks with verifiers** that pass strict gates;
+2. **runs agents on them inside qvac-harness** and records every attempt as a **trajectory**;
+3. **turns the verified trajectories into training data** for small models that run in qvac-harness (as local GGUF or remote);
+4. later **closes the loop**: the improved model generates its own trajectories, as in the self-improvement paper (Yang et al. 2026).
+
+**First use:** distillation. A strong teacher (GLM-5.3 on Bitdeer for now) solves tasks in runs shaped like the student's world. Small students (e.g. Qwen3.5-2B/4B) are fine-tuned on the results and evaluated inside qvac-harness.
+
+## Principles
+
+- **The verifier is the source of truth.** It checks the app's final state (database or files), not what the agent says. Every verifier passes gates before use: it fails on the start state, passes on the correct end state, and rejects near misses.
+- **The agent and the environment are separate.** The harness and model run outside the environment and reach it only through the agent door. Reset and verify use a hidden, token-protected control door.
+- **Data must match deployment.** Trajectories are recorded **inside qvac-harness**, at a **pinned commit**, with the **student's profile** (model name, context window, tokenizer). Clean *actions*, realistic *situations*.
+- **Record everything from day one:** the exact model requests, raw and repaired tool calls, harness commit, model and settings, environment and task version, verdict, token use, and profile.
+- **Small steps,** each ending with a check that must pass before moving on.
+- **One stack for every app,** so new environments are cheap to build and easy to generate.
+
+## Fixed choices
+
+| Area | Choice |
+|---|---|
+| Agent runtime | qvac-harness, a submodule at `vendor/qvac-harness`, pinned (`9d7193c8`); changes go on branches in `tetherto/qvac-harness` |
+| SIMS code | Python (orchestrator, environments, verifiers, data) + `runner-ts` (Node, uses the harness) |
+| Environments | One Docker Compose project per app: React + TS + Vite (nginx), FastAPI, Postgres 16, a FastMCP agent door, a control API |
+| Agent doors | MCP tools first, then browser as text; screenshots only if needed |
+| Teacher model | GLM-5.3 on Bitdeer (OpenAI-compatible, native tool calls), through the harness's `modelRound` callback |
+| Students | Small qvac models (e.g. Qwen3.5-2B/4B) as GGUF; exact models and windows to be decided |
+
+---
+
+## Phases
+
+### Phase 0: Foundations ✅ done (2026-12-01 to 12-03)
+- Model access: Bitdeer GLM-5.3 (tool calling checked), the GPU gateway (Qwen3.8, no tool calling), the `sims.check` command, the `model-access` skill.
+- qvac-harness as a pinned submodule; Node 24.23 + Bun 1.4.4; baseline install, typecheck, all tests green (306/286/54).
+- Experiment 01: a local Qwen3.5-2B solved a tool task inside the harness and the state check passed.
+- **Done when:** ✅ all of the above.
+
+### Phase 1: First environment, the to-do app as the template ⬜ next
+- **Builds:**
+  - `envs/todo/` on the fixed stack: Postgres + FastAPI (with an activity log) + a React UI that refreshes live, in Compose.
+  - The MCP server (3–5 tools, calling the backend).
+  - The control API (reset / verify / health, with a token).
+  - `envs/_template/` taken from it.
+- **Steps:**
+  1. The app alone, in the UI.
+  2. The MCP door, tested by hand.
+  3. Experiment 02: qvac-harness + `McpPlugin` + local Qwen3.5-2B on one task, while you watch the UI.
+  4. The control API.
+- **Done when:** you watch the model solve a task live in the UI, and the verifier (reading Postgres) gives the right verdict.
+- **You own:** the first verifier.
+
+### Phase 2: Trajectories and verifier gates ⬜
+- **Builds:**
+  - `runner-ts/` (the harness linked as `@qvac/harness`) and `scripts/setup-harness.sh`.
+  - `SIMS/CLAUDE.md` and links to the harness skills.
+  - A trajectory JSON format and recorder.
+  - The task format (`tasks/<env>/<id>/`: `task.yaml`, verifier, golden state, near misses).
+  - Gate tests.
+  - `uv run python -m sims.run_task todo/001`.
+- **Done when:** one trajectory can be read end to end; the gate tests pass for each task; you've signed off on the verifier.
+- **You own:** the verifiers and the gate rules.
+
+### Phase 3: Batches ⬜
+- **Builds:**
+  - An orchestrator running N tasks × K attempts, one Compose project per attempt, in parallel with separate ports.
+  - A result index and pass rates.
+  - 15–20 hand-written tasks on the to-do app and a second app.
+  - Faster resets (a template database) if needed.
+- **Done when:** 200 attempts complete, pass rates exist per task, and 20 trajectories have been read by hand.
+
+### Phase 4: Teacher through qvac-harness ⬜
+- **Builds:**
+  - `openai-round.ts` (the `modelRound` callback to Bitdeer).
+  - Student profiles (model name, context window, tokenizer, reasoning cap) with token counts in student tokens.
+  - A spending cap.
+  - Answers to the remote-run questions (model lookup, token counts, tool-result caps).
+- **Done when:** the Phase 3 tasks run with GLM-5.3 through the harness, shaped for the student, and recorded with their profile.
+- **Possibly:** small opt-in harness changes (e.g. folding context on remote calls), as branches and PRs in Tether's repo.
+- **You decide:** the spending cap, the student models and windows; you check GLM/Bitdeer terms for training on outputs.
+
+### Phase 5: More apps and a task factory ⬜
+- **Builds:**
+  - CRM, email and calendar apps from the template.
+  - An office/files environment that uses qvac-harness's built-in file and office tools.
+  - Multi-app tasks.
+  - A **task factory:** a strong coding model writes new tasks, verifiers and near misses, filtered automatically by the gates.
+- **Done when:** generated tasks pass the gates, and a hand review of 20 shows what share are actually good.
+- **You own:** the gate rules and the hand review.
+
+### Phase 6: Environment factory ⬜
+- **Builds:** spec → a coding agent builds the app, MCP server, seed data and tasks on the template → gates.
+- **Done when:** one new environment has been built from a spec alone, with tasks that pass the gates.
+
+### Phase 7: Distillation (training and evaluation) ⬜
+- **Builds:**
+  - SFT data exported from the run logs, one example per model request with loss on assistant turns only. It includes fold summaries, recovery turns and the data-mix rules (notes01 §9).
+  - De-duplication; held-out environments.
+  - Fine-tune the student, convert to GGUF, **evaluate inside qvac-harness locally**, alongside qvac's benchmarks (BFCL, τ²-bench, Terminal-Bench).
+- **Done when:** a fine-tuned student does measurably better than the base model on held-out environments, beyond run-to-run noise (at least 3 seeds).
+- **You own:** the evaluation (held-out set, metrics, confidence intervals).
+
+### Phase 8: Close the loop ⬜
+- **Builds:**
+  - The student generates its own trajectories (self-hosted model behind a tool-calling endpoint, e.g. vLLM).
+  - On-policy RL on the environments (verl multi-turn or prime-rl).
+  - Repeated rounds.
+- **Done when:** the student improves over several rounds without new teacher data: the paper's self-improvement loop, for agents.
+
+### Later ⬜
+- **Browser-as-text door:** a browser MCP on the same apps.
+- **Screen door:** screenshots and clicks; needs a vision student and a qvac-harness plugin.
+- Real off-the-shelf software as environments, in Compose with its own services.
+
+---
+
+## Change log
+
+| Date | Change |
+|---|---|
+| 2026-12-03 | First interim version, from the discussions in `notes01.md` and `notes02.md` |
