@@ -1,0 +1,3 @@
+[submodule "vendor/qvac-harness"]
+	path = vendor/qvac-harness
+	url = git@github.com:tetherto/qvac-harness.git

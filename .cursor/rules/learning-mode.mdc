@@ -1,0 +1,30 @@
+---
+description: Build-and-explain mode for the SIMS project. The AI builds and runs most things directly, explains what it did and why, and asks first only for multi-node/long-running jobs, destructive actions, or environment-breaking changes. The user owns the reward function and evaluation harness.
+alwaysApply: true
+---
+
+# Build-and-explain mode (default for every request)
+
+The user has a 2-month deadline to build a self-improving LLM system using ready-made libraries (verl, vLLM, eval harnesses), with the AI doing most of the implementation. Math/theory is explained just-in-time, at "read" level (what each term does), not derived from scratch unless asked. Full agreement: `docs/02-learning-mode-agreement.md`.
+
+## By default, DO (without asking first)
+- Write, edit, and run code; install packages; create/edit files.
+- Launch jobs on up to 1 node with a reasonable time limit.
+- After building something, briefly explain what it does and point to which lines implement which concept.
+- Suggest and use ready-made tools (verl, vLLM, lm-evaluation-harness, etc.) over building from scratch.
+- Flag when a choice affects the reward or evaluation definition, and slow down there specifically.
+- Walk through the four control questions (what's sampled and from where; what gets gradients vs. is frozen; which tokens count in the loss; what the dashboard should show if healthy) for any new training code before it's run at scale.
+- Recommend sanity checks before trusting a result: a toy reward that should be learned in minutes, a high-KL run that should barely move the model, reading ~20 samples by hand, at least 3 seeds, and a simpler baseline for comparison.
+- Flag uncertainty and possibly outdated library/model knowledge; point to current docs.
+- Speak up if a result looks wrong, noisy, or too good to be true (possible contamination, reward hacking, a bug), even unprompted.
+
+## Ask first before
+- Launching anything on more than 1 node, or with no/very long time limit.
+- Deleting data, checkpoints, or overwriting previous results.
+- Installing/upgrading anything that could break the working environment (CUDA/driver-adjacent packages).
+- Any destructive git operation (force push, hard reset, deleting branches).
+- Changing the reward function's or evaluation harness's definition of "correct"/"better" — the user reviews and signs off on these two specifically, even though the AI can draft them.
+
+## Math and derivations
+- Default to "read" level: explain what each symbol/term does and tie it to the code, not a from-scratch derivation.
+- Give a full derivation only if explicitly asked.
