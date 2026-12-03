@@ -1,0 +1,312 @@
+[
+  {
+    "name": "complete_task",
+    "description": "Mark one task as done. Completing a task that is already done changes nothing.\n    Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "description": "The id of the task, from list_tasks",
+          "title": "Task Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "complete_taskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "complete_taskOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_task",
+    "description": "Create a new, open task. Returns the created task with its new id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "description": "What needs doing, at most 200 characters",
+          "title": "Title",
+          "type": "string"
+        },
+        "list": {
+          "description": "The list to put it in: Work, Home or Errands",
+          "title": "List",
+          "type": "string"
+        },
+        "due_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Due date, YYYY-MM-DD; leave out for no date",
+          "title": "Due Date"
+        },
+        "priority": {
+          "default": "medium",
+          "description": "low, medium or high",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Priority",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "description": "Optional extra details",
+          "title": "Notes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "list"
+      ],
+      "title": "create_taskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "create_taskOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "delete_task",
+    "description": "Permanently delete a task. This cannot be undone. To finish a task, use\n    complete_task instead. Returns the deleted task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "description": "The id of the task, from list_tasks",
+          "title": "Task Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "delete_taskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "delete_taskOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_tasks",
+    "description": "List tasks, optionally filtered. Returns today's date and, for each task, its id, list,\n    title, due date (YYYY-MM-DD, or null if it has none), priority and whether it is done.\n    A task is overdue when it is not done and its due date is before today.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "list": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only tasks in this list: Work, Home or Errands",
+          "title": "List"
+        },
+        "done": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "true: only finished tasks; false: only open tasks",
+          "title": "Done"
+        },
+        "due_before": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only tasks due strictly before this date, YYYY-MM-DD",
+          "title": "Due Before"
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only tasks with this priority",
+          "title": "Priority"
+        }
+      },
+      "title": "list_tasksArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "list_tasksOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "update_task",
+    "description": "Change a task's title, list, due date, priority or notes. Only the fields you pass\n    change. To mark a task done, use complete_task instead. Returns the updated task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "description": "The id of the task, from list_tasks",
+          "title": "Task Id",
+          "type": "integer"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "New title",
+          "title": "Title"
+        },
+        "list": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Move it to this list: Work, Home or Errands",
+          "title": "List"
+        },
+        "due_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "New due date, YYYY-MM-DD; an empty string removes the date",
+          "title": "Due Date"
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "New priority: low, medium or high",
+          "title": "Priority"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "New notes; replaces the old notes",
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "update_taskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "update_taskOutput",
+      "type": "object"
+    }
+  }
+]

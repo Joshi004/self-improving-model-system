@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+from pathlib import Path
 
 import httpx
 from conftest import MCP_URL
 from mcp import Client
 
 TOOLS = {"list_tasks", "create_task", "update_task", "complete_task", "delete_task"}
+SNAPSHOT = Path(__file__).with_name("tools_list.snapshot.json")
 
 
 def _run(coro):
@@ -64,6 +67,20 @@ def test_errors_help_the_model_recover(api):
 def test_update_can_clear_the_due_date(api):
     error, text = _run(_call("update_task", {"task_id": 2, "due_date": ""}))
     assert not error and json.loads(text)["due_date"] is None
+
+
+def test_tools_list_matches_snapshot(api):
+    """What the model is shown must not change by accident (docs/04, B1 and B3).
+
+    After a deliberate tool change: SIMS_UPDATE_SNAPSHOTS=1 uv run pytest -k snapshot
+    """
+    listed = sorted(
+        (t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in _run(_list_tools())),
+        key=lambda t: t["name"],
+    )
+    if os.environ.get("SIMS_UPDATE_SNAPSHOTS") == "1":
+        SNAPSHOT.write_text(json.dumps(listed, indent=2, ensure_ascii=False) + "\n")
+    assert listed == json.loads(SNAPSHOT.read_text())
 
 
 def test_harness_protocol_version_is_accepted(api):

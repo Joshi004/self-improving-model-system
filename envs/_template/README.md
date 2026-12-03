@@ -17,8 +17,9 @@ Copied from `envs/todo` (2026-12-03). The generic parts are ready to use; the ap
    `verify.toml`: the tables and columns **not** compared (the activity log, timestamps the backend sets) and where the activity log is. Everything else is compared.
 3. `backend/app/main.py`: the routes. Every write logs an activity row; errors name the valid values.
 4. `mcp/server.py`: 3–6 tools through the backend API, documented like an API reference.
+   Every tool is `@mcp.tool()` then `@infra_guarded`, and every backend request goes through `_call`, so our failures are marked `_meta["sims/infra"]` and the runner labels the attempt INFRA (docs/04, B1). Keep the infra block as it is.
 5. `docker compose up -d --build`, then `cd frontend && npm install && npm run gen:api` (writes `src/api/schema.ts`), then write `src/App.tsx`.
-6. `tests/`: backend, MCP and control tests (copy them from `envs/todo/tests`).
+6. `tests/`: backend, MCP and control tests (copy them from `envs/todo/tests`), including `test_mcp_infra.py` (the infra marking, no stack needed) and the `tools/list` snapshot test (`SIMS_UPDATE_SNAPSHOTS=1` writes the first snapshot).
 7. `tasks/<app>/001/`:
    - `task.md`;
    - `verifier.py`: `verify(world)` works out the targets from `world.seed(...)` and must `return world.check([...expected changes...])` (`Change`, `Created`, `Deleted` from `sims.verify`). Shared code fails anything else that changed; the control service refuses any other return value;

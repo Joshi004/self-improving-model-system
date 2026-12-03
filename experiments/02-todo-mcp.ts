@@ -4,117 +4,135 @@
 //   cd SIMS && nvm use && node experiments/02-todo-mcp.ts
 //   DEFER=0 node experiments/02-todo-mcp.ts    (McpPlugin's defer: false: full tool schemas up front)
 //
-// The bridge (decided 2026-12-03, see docs/03): qvac-harness refuses MCP servers on localhost
-// or private addresses, so McpPlugin cannot reach the env. We build the tools with McpPlugin's
-// OWN code (listServerTools + serverTool), so the model sees exactly what it would see in
-// deployment: names like todo__complete_task, the server's descriptions, and deferred loading
-// through tool_search. Only the transport underneath is swapped: each call goes through a fetch
-// that reaches this one fixed URL and nothing else. The harness's guard stays on for every
-// other tool.
+// The bridge lives in runner-ts/bridge.ts (why it exists: docs/03, decision of 2026-12-03).
+// Each attempt ends with a label (docs/04, B1), printed, written to runs/<time>_<task>/attempt.json,
+// and returned as the exit code: 0 PASS, 2 FAIL, 3 INFRA (our env failed: not usable as data).
+// Every HTTP exchange with the env's MCP server is logged next to it in wire.jsonl (docs/04, B2).
 
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { Harness, QWEN_35_2B } from '../vendor/qvac-harness/index.ts'
-import type { CompletionEvent, ToolDefinition } from '../vendor/qvac-harness/index.ts'
-// Internal to the harness (not its public API): re-check these on every pin bump.
-import { listServerTools, serverTool } from '../vendor/qvac-harness/plugins/mcp/server.ts'
-import type { McpServerConfig } from '../vendor/qvac-harness/plugins/mcp/server.ts'
+import type { CompletionEvent } from '../vendor/qvac-harness/index.ts'
+import { createBridge } from '../runner-ts/bridge.ts'
+import { controlClient, type Health, type Verdict } from '../runner-ts/control.ts'
+import { EXIT_CODE, label } from '../runner-ts/infra.ts'
+import { jsonlWriter } from '../runner-ts/wire.ts'
 
 const TASK = 'todo/001'
 const PROMPT = 'Mark every overdue task in my Home list as done.'
 const env = readEnv(new URL('../envs/todo/.env', import.meta.url))
 const MCP_URL = `http://localhost:${env.TODO_MCP_PORT}/mcp`
 const CONTROL_URL = `http://localhost:${env.TODO_CONTROL_PORT}`
+const DEFER = process.env.DEFER !== '0'
 const model = QWEN_35_2B
 
-// --- the bridge ----------------------------------------------------------------------------
+const started = new Date()
+// the attempt's id is its directory name under runs/
+const attemptId = `${started.toISOString().replace(/[:.]/g, '-')}_${TASK.replace('/', '-')}`
+const dir = new URL(`../runs/${attemptId}/`, import.meta.url)
+mkdirSync(dir, { recursive: true })
+const wireFile = new URL('wire.jsonl', dir)
 
-// A fetch that reaches only the env's MCP endpoint. McpPlugin's code calls it in place of the
-// harness's guarded fetch; it refuses every other URL.
-const pinnedFetch = (async (input: string | URL, init: Record<string, unknown> = {}) => {
-  const url = new URL(String(input))
-  if (url.href !== new URL(MCP_URL).href) {
-    throw new Error(`bridge refuses ${url.href}: only ${MCP_URL} is allowed`)
-  }
-  // the harness passes Bare's AbortSignal; Node's fetch wants its own
-  const controller = new AbortController()
-  const signal = init.signal as { aborted?: boolean; addEventListener?: Function } | undefined
-  if (signal?.aborted) controller.abort()
-  signal?.addEventListener?.('abort', () => controller.abort())
-  return fetch(url, { ...init, signal: controller.signal } as RequestInit)
-}) as never
+const control = controlClient(CONTROL_URL, env.SIMS_CONTROL_TOKEN)
+const bridge = createBridge({
+  name: 'todo',
+  url: MCP_URL,
+  expectedTools: 5,
+  defer: DEFER,
+  wire: { attempt: attemptId, write: jsonlWriter(wireFile) }
+})
+const errors: string[] = []
+let postHealth: Health | undefined
+let verdict: Verdict | undefined
+let toolCalls = 0
 
-// McpPlugin's default is deferred: the model sees tool names and loads schemas via tool_search.
-const DEFER = process.env.DEFER !== '0'
-const server: McpServerConfig = DEFER ? { name: 'todo', url: MCP_URL } : { name: 'todo', url: MCP_URL, defer: false }
-
-async function bridgeTools(): Promise<ToolDefinition[]> {
-  const listed = await listServerTools(server, {
-    fetch: pinnedFetch,
-    credentialStore: undefined,
-    timeoutMs: 10_000
-  })
-  if (listed.length !== 5) {
-    throw new Error(`expected 5 tools from ${MCP_URL}, got ${listed.length}`)
-  }
-
-  return listed.map((tool) => {
-    const shaped = serverTool(server, tool, undefined)
-    const { egress: _egress, ...rest } = shaped // the egress hook would refuse localhost
-    return {
-      ...rest,
-      execute: (args, ctx) => shaped.execute(args, { ...ctx, fetch: pinnedFetch })
-    } as ToolDefinition
-  })
-}
-
-// --- one attempt ---------------------------------------------------------------------------
-
-await control('/reset')
-const tools = await bridgeTools()
-console.log(`tools: ${tools.map((t) => `${t.name}${t.defer ? ' (deferred)' : ''}`).join(', ')}`)
 console.log(`\n=== ${TASK} (${model}) ===\nuser: ${PROMPT}\n`)
 
-const harness = new Harness()
-const started = Date.now()
-let toolCalls = 0
-for await (const event of harness.completion({
-  model,
-  messages: [{ role: 'user', content: PROMPT }],
-  tools,
-  // every MCP tool is a write that asks; here the runner allows and records it
-  approve: async (call) => {
-    console.log(`  [approve] ${call.name} ${JSON.stringify(call.arguments)} -> yes`)
-    return true
-  }
-})) {
-  if (event.type === 'tool-call') toolCalls++
-  show(event)
-}
-await harness.close()
+// --- one attempt: health, reset, tools, model, health, verify --------------------------------
 
-const verdict = (await control('/verify', { task: TASK })) as {
-  passed: boolean
-  reasons: string[]
-  warnings: string[]
-  details: Record<string, unknown>
+const preHealth = await control.health()
+if (preHealth.ok && (await step('reset', () => control.reset()))) {
+  const tools = await step('bridge setup', () => bridge.tools())
+  if (tools) {
+    console.log(`tools: ${tools.map((t) => `${t.name}${t.defer ? ' (deferred)' : ''}`).join(', ')}\n`)
+    const harness = new Harness()
+    await step('run', async () => {
+      try {
+        for await (const event of harness.completion({
+          model,
+          messages: [{ role: 'user', content: PROMPT }],
+          tools,
+          // every MCP tool is a write that asks; here the runner allows and records it
+          approve: async (call) => {
+            console.log(`  [approve] ${call.name} ${JSON.stringify(call.arguments)} -> yes`)
+            return true
+          }
+        })) {
+          if (event.type === 'tool-call') toolCalls++
+          show(event)
+        }
+      } finally {
+        await harness.close()
+      }
+    })
+
+    postHealth = await control.health()
+    // still judged when the env is unhealthy afterwards, for debugging; the label says INFRA
+    verdict = await step('verify', () => control.verify(TASK))
+  }
 }
-const { targets, done_now } = verdict.details
-console.log(`\n\nverifier: ${verdict.passed ? 'PASS' : 'FAIL'}  targets ${JSON.stringify(targets)}, done now ${JSON.stringify(done_now)}`)
-for (const reason of verdict.reasons) console.log(`  - ${reason}`)
-for (const warning of verdict.warnings) console.log(`  ! warning: ${warning}`)
-console.log(`${toolCalls} tool calls, ${((Date.now() - started) / 1000).toFixed(1)} s`)
-process.exit(0)
+
+// --- the label ------------------------------------------------------------------------------
+
+const report = bridge.report()
+const result = label({ preHealth, postHealth, bridge: report, errors, verdict })
+
+if (verdict) {
+  const { targets, done_now } = verdict.details
+  console.log(`\n\nverifier: ${verdict.passed ? 'PASS' : 'FAIL'}  targets ${JSON.stringify(targets)}, done now ${JSON.stringify(done_now)}`)
+  for (const reason of verdict.reasons) console.log(`  - ${reason}`)
+  for (const warning of verdict.warnings) console.log(`  ! warning: ${warning}`)
+}
+
+const outcomes = report.calls.map((call) => call.outcome)
+console.log(`\nattempt: ${result.label}`)
+for (const reason of result.reasons) console.log(`  ! ${reason}`)
+console.log(
+  `${toolCalls} tool calls (${outcomes.filter((o) => o === 'tool_error').length} tool errors, ` +
+    `${outcomes.filter((o) => o === 'infra').length} infra), ${((Date.now() - started.getTime()) / 1000).toFixed(1)} s`
+)
+
+const attempt = {
+  attemptId,
+  task: TASK,
+  model,
+  prompt: PROMPT,
+  defer: DEFER,
+  startedAt: started.toISOString(),
+  durationMs: Date.now() - started.getTime(),
+  label: result.label,
+  reasons: result.reasons,
+  verdict: verdict ?? null,
+  health: { before: preHealth, after: postHealth ?? null },
+  toolCalls,
+  // one line per HTTP exchange; an exchange's `seq` in bridge.setup / bridge.calls finds its line
+  wire: 'wire.jsonl',
+  bridge: report
+}
+writeFileSync(new URL('attempt.json', dir), JSON.stringify(attempt, null, 2) + '\n')
+console.log(`written: ${new URL('attempt.json', dir).pathname}`)
+console.log(`         ${wireFile.pathname}`)
+process.exit(EXIT_CODE[result.label])
 
 // --- helpers -------------------------------------------------------------------------------
 
-async function control(path: string, body?: unknown): Promise<unknown> {
-  const response = await fetch(`${CONTROL_URL}${path}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.SIMS_CONTROL_TOKEN}`, 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body)
-  })
-  if (!response.ok) throw new Error(`control ${path}: ${response.status} ${await response.text()}`)
-  return response.json()
+// Runs one stage; a failure is recorded as an infra reason and stops the attempt.
+async function step<T>(name: string, run: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return (await run()) ?? (true as T)
+  } catch (err) {
+    errors.push(`${name} failed: ${err instanceof Error ? err.message : String(err)}`)
+    return undefined
+  }
 }
 
 function readEnv(file: URL): Record<string, string> {
