@@ -4,11 +4,19 @@ A working sheet. Every problem the runner-side MCP bridge can cause, why it happ
 our data, the ways to fix it, and the fix we picked. Update the **Status** column and the item's
 **Done when** checklist as work lands. Add new findings at the end with the next free number.
 
-- **Bridge code today:** [runner-ts/bridge.ts](../runner-ts/bridge.ts), used by [experiments/02-todo-mcp.ts](../experiments/02-todo-mcp.ts) (moved from the experiment on 2026-12-03, with B1).
-- **Line references** below were written against the experiment before that move; the mechanisms they describe are unchanged unless an item says it is done.
+- **Bridge code today:** [runner-ts/bridge.ts](../runner-ts/bridge.ts), with [wire.ts](../runner-ts/wire.ts) (B2),
+  [provenance.ts](../runner-ts/provenance.ts) (B3), [control.ts](../runner-ts/control.ts) and [infra.ts](../runner-ts/infra.ts) (B1);
+  tests in [runner-ts/test/](../runner-ts/test/). Used by [experiments/02-todo-mcp.ts](../experiments/02-todo-mcp.ts)
+  (moved out of the experiment on 2026-12-03, with B1).
+- **Each attempt writes** `runs/<attempt>/attempt.json` (label, reasons, verdict, health, bridge report, tool definitions,
+  harness pin) and `runs/<attempt>/wire.jsonl` (every HTTP exchange with the MCP server).
+- **Line references** into the harness are at the pin below. References into `runner-ts/` and the experiment were
+  updated on 2026-12-03 after B3; older ones may drift as the code moves.
 - **Why a bridge exists:** see `notes/notes03.md` §2 and the decision of 2026-12-03 in `docs/03`.
 - **Harness pin reviewed:** `vendor/qvac-harness` at `9d7193c8`.
-- **Method:** code reading only (2026-12-03). No item below has been reproduced by a test yet; each one says how to reproduce it.
+- **Method:** the sheet started as code reading only (2026-12-03). Items marked done have tests and were checked
+  with the real model against the `todo` env (see each item's *Implemented* part). Open items are still from code
+  reading and have not been reproduced; each one says how to reproduce it.
 
 ## What "the bridge creates an issue" means
 
@@ -28,8 +36,8 @@ waste that is hard to spot later, **Low** = cosmetic or only in unusual cases.
 |---|---|---|---|---|---|
 | B1 | Infrastructure failures are recorded as model failures | High | Today | Every attempt labelled PASS / FAIL / INFRA from bridge call outcomes, the env's `sims/infra` marker and health before/after | ☑ Done 2026-12-03 |
 | B2 | No per-call record of what went over the wire | High | Today | Bridge writes one JSONL line per HTTP exchange, keyed by `callId` | ☑ Done 2026-12-03: `wire.jsonl` per attempt |
-| B3 | Tool definitions are not pinned or recorded | High | Today | Per-env `tools.lock.json`; refuse to run on mismatch; store its hash in every trajectory | ☐ Open |
-| B4 | No check that the env is clean and ready before the model starts | Medium | Today | Preflight: health, reset fingerprint equals seed fingerprint, tool lock matches | ☐ Open |
+| B3 | Tool definitions are not recorded with each attempt | High | Today | Save the server's listing, the rendered definitions and their hash in every attempt; lock file optional | ☑ Done 2026-12-03 (A); lock not planned |
+| B4 | No check that the env is clean and ready before the model starts | Medium | Today | Preflight: health, reset fingerprint equals seed fingerprint, tool listing complete (nothing dropped) | ◐ Partly: health (B1) and a complete tool listing (B3) already stop the start; no seed fingerprint yet |
 | B5 | Match with deployment is not proven | Medium | Today | Register the bridge as a harness plugin named `mcp`, plus a parity test | ☐ Open |
 | B6 | Machine-specific URL inside tool identity | Low | Today | Stable alias URL in the server config, mapped to the real port inside the bridge | ☐ Open |
 | B7 | No lock: two runs can share one env | High | Parallel runs / two terminals | Attempt lease in the control service; later, one env stack per worker | ☐ Open |
@@ -44,8 +52,11 @@ waste that is hard to spot later, **Low** = cosmetic or only in unusual cases.
 | R3 | `exec` would open a side door to the control token | Low (off today) | If `exec` is enabled | Keep `exec` off; assert it in preflight | ☐ Open |
 | R4 | Model-side failures are not labelled INFRA unless the run throws | Medium | Gateway or model load problems | Label runs whose harness emits an `error` event of a non-model kind | ☐ Open |
 
-Suggested order: **B2 → B1 → B4 → B3 → B9/B10 → B7 → B8 → B5 → B11 → B6 → B12 → B13 (with the Phase 2 move)**, with R1–R3 alongside.
-B2 comes first because B1, B4 and B8 all need its records.
+**Done so far (2026-12-03):** B1, B2, B3, R2. Partly: B4, B13.
+
+Suggested order for what is left: **B4 → B9/B10 → B7 → B8 → B5 → B11 → B6 → B12 → B13 (with the Phase 2 move)**,
+with R1, R3 and R4 alongside. B4 is next because every other contamination item (B7, B8) relies on it to notice a
+dirty start; B9 is next after it because the wire log now makes its test a one-liner.
 
 ---
 
@@ -170,39 +181,73 @@ reaching the server. Pass `ctx.callId` from the bridge's `execute` into the fetc
 
 ---
 
-## B3 — Tool definitions are not pinned or recorded
+## B3 — Tool definitions are not recorded with each attempt
 
-**What happens.** If a tool's description, parameters or name changes in `server.py`, the model sees
-different tools and nothing notices. Trajectories recorded on different days can come from different tool sets.
+**What happens.** An attempt does not save the tool definitions the model saw. When we build training data later
+(Phase 2), the only place to get them from is the env's `server.py` as it is on that day. If a tool changed in between,
+older trajectories get paired with the new definitions.
+
+**Example.** On day 1 `update_task` takes `task_id` and `done`, and the model calls it with those two. On day 5 a
+required `list` parameter is added. Built on day 6, the day-1 example says: "the tool requires `task_id`, `done` and
+`list`; the model called it with `task_id` and `done`". The model never saw that combination, and the example teaches
+the student that leaving out a required parameter is right. The label and the model's calls were correct; only the
+definitions next to them are wrong. Old data does not "fail" in any visible way: training never runs the env.
 
 **How.**
-- The only check is the tool count (`expectedTools`, [bridge.ts:188](../runner-ts/bridge.ts)): any change
-  that keeps the count passes.
+- The model does not see the raw MCP schema. The harness renders each tool (`toSdkTool`,
+  [sdk-tool.ts:155](../vendor/qvac-harness/lib/capabilities/sdk-tool.ts), public via `index.ts`): it adds a required
+  `intent` parameter to tools that ask for approval, keeps only type, description and enum per property and spells the
+  rest out in words, and marks deferred tools (`deferLoading`, `group`). So `server.py` alone does not tell us what
+  the model saw; the rendered form also depends on the harness pin.
+- Since B2 the raw `tools/list` bytes are in each attempt's `wire.jsonl`, but nothing reads them, and the rendered
+  form is not saved anywhere.
+- The only check is the tool count (`expectedTools`, [bridge.ts](../runner-ts/bridge.ts)): any change that keeps the
+  count passes.
 - McpPlugin silently drops a tool whose listing does not parse
   ([server.ts:122-127](../vendor/qvac-harness/plugins/mcp/server.ts)); with one tool added and one dropped, the count still matches.
 - Each shaped tool carries a `policyVersion` hash of url + name + parameters, but nothing compares it, and
   the description is not part of it.
 
 **Impact.**
-- Silent drift inside the dataset: two trajectories for the same task are not comparable.
-- A description edit (which changes model behaviour a lot) is invisible after the fact.
+- Mismatched training examples for every trajectory recorded before a tool change, with nothing to show which ones.
+- Pass rates compared across a change mix two tool sets; a description edit (which changes model behaviour a lot)
+  is invisible after the fact.
+- Mixing trajectories from different tool versions is **not** a problem in itself, as long as each one carries its own
+  definitions. Whether to keep old-version data is then a deliberate choice, made by filtering on the hash.
 
 **Options.**
 
 | Option | How | Pros | Cons |
 |---|---|---|---|
-| A. Lock file per env | `envs/<env>/tools.lock.json` with each tool's name, description, parameters and a hash. Bridge compares the live listing (raw `tools/list` and shaped) and refuses to run on any difference. A script regenerates it deliberately. | Drift is impossible without a visible commit; catches silently dropped tools | One extra step when changing a tool |
-| B. Record only | Store the tool-set hash in each trajectory, never refuse | No friction | Drift found only when someone looks |
+| A. Record per attempt | The bridge keeps the server's listing as sent and the rendered definitions (`toSdkTool` output), hashes the rendered list, and fails setup if the harness dropped a listed tool. The attempt record stores all three and the harness pin. | Every example can be built from what the model really saw; data can be grouped or filtered by tool set; no friction when changing tools | Does not stop an unnoticed edit, only records it |
+| B. Lock file per env | `envs/<env>/tools.lock.json`; the bridge refuses to run when the live listing differs; a script regenerates it | Catches edits nobody meant to make | One more step on every intended change; does not by itself make old data usable |
 | C. Name list check | Compare names only | Trivial | Misses description and schema changes |
 
-**Recommended: A, and also store the lock hash in every trajectory (B).** Both are cheap. A stops drift
-at the source; B lets us group or filter data by tool set if we change tools on purpose.
+**Recommended: A.** Decided 2026-12-03: recording is what keeps the dataset correct. B is optional and not
+planned; add it later only if unnoticed edits become a real problem. C, no.
 
 **Done when.**
-- [ ] `tools.lock.json` for `todo`, generated by a script.
-- [ ] Bridge refuses to start on mismatch, with a diff in the error.
-- [ ] Trajectory metadata includes `tools_hash`.
-- [ ] Test: edit one description in a fake server → run refused.
+- [x] Attempt record has the server's listing, the rendered definitions, `toolsHash` and the harness pin.
+- [x] Setup fails, naming the tool, when the harness drops a listed tool.
+- [x] Test: the rendered definitions are the harness's form (`intent` parameter, `deferLoading`).
+- [x] Test: same tools on two ports → same hash; one changed description → different hash.
+
+**Implemented (2026-12-03).**
+- **Bridge** (`runner-ts/bridge.ts`): during setup the pinned fetch keeps the `tools` entries of every `tools/list`
+  page. After shaping, `report().tools` holds `server` (those entries as sent), `rendered` (`toSdkTool` of each tool
+  handed to the harness) and `hash` (`sha256:` over the rendered list, keys sorted). Setup fails with
+  `BridgeSetupError` naming any listed tool the harness dropped.
+- **Harness pin** (`runner-ts/provenance.ts`): `harnessPin()` → `{ commit, dirty }` of `vendor/qvac-harness`, `null` if git
+  cannot tell.
+- **Attempt record:** `attempt.json` has top-level `toolsHash` and `harness`; the full lists are in `bridge.tools`.
+  Group runs with `jq -r .toolsHash runs/*/attempt.json | sort | uniq -c`.
+- **Tests:** `runner-ts/test/bridge.test.ts` (rendered form, server listing, hash across ports and after a description
+  edit, dropped tool) and `runner-ts/test/provenance.test.ts`.
+- **Checked with the real model:** two default runs gave the same hash; a `DEFER=0` run gave a different one, which is
+  right, since the model was given different definitions (no `deferLoading`). For `update_task` the server requires
+  only `task_id`; the model was told `intent` and `task_id`, which is why the rendered form is the one to keep.
+- **Not covered:** which deferred tools had been loaded by `tool_search` at each round; that follows from the
+  conversation, which Phase 2's trajectory recorder will save. The recorder must carry these fields forward.
 
 ---
 
@@ -211,8 +256,10 @@ at the source; B lets us group or filter data by tool set if we change tools on 
 **What happens.** The runner calls `/reset` and starts the model. It does not confirm that the reset
 produced the seed state, that all services are up, or that the tool listing is the expected one.
 
-**How.** Health, then `/reset`, then the bridge's `tools()` ([02-todo-mcp.ts:38-40](../experiments/02-todo-mcp.ts)).
-Since B1 the env must be healthy, but `/reset` returning 200 is still taken as proof of a clean state.
+**How.** Health, then `/reset`, then the bridge's `tools()` ([02-todo-mcp.ts:53-55](../experiments/02-todo-mcp.ts)).
+Since B1 the env must be healthy, and since B3 `tools()` refuses a listing the harness dropped a tool from; either
+failure labels the attempt `INFRA` before the model starts. But `/reset` returning 200 is still taken as proof of a
+clean state.
 
 **Impact.** A run that starts from a dirty state (a failed or partial reset, a late write from B8, a second
 runner from B7) is recorded as normal. Its label is meaningless.
@@ -223,14 +270,16 @@ runner from B7) is recorded as normal. Its label is meaningless.
 |---|---|---|---|
 | A. Seed fingerprint | `/reset` returns a hash of the relevant tables after reset; the runner compares it with the env's known seed hash | Proves the starting state exactly | Control service work; the hash must ignore columns that legitimately vary (timestamps, sequences) |
 | B. Health only | Call `/health` before the run | Trivial; already exists | Does not prove the data is clean |
-| C. Full preflight | A + B + tool lock (B3) + no active lease held by someone else (B7) + `exec` off (R3) | One place that answers "is this attempt valid to start?" | A little more code |
+| C. Full preflight | A + B + tool listing complete, nothing dropped (B3) + no active lease held by someone else (B7) + `exec` off (R3) | One place that answers "is this attempt valid to start?" | A little more code |
 
 **Recommended: C.** Every piece is small and each catches a different way an attempt can start wrong.
 The preflight result goes into the trajectory metadata.
 
 **Done when.**
+- [x] Health before the start (B1).
+- [x] Tool listing complete, nothing dropped (B3).
 - [ ] `/reset` returns `fingerprint`; runner compares it with `envs/todo/seed.fingerprint`.
-- [ ] Preflight runs B, A, B3, B7 and R3 checks and refuses to start on any failure.
+- [ ] One preflight step runs these with the B7 and R3 checks, refuses to start on any failure, and stores its result in the attempt record.
 - [ ] Test: write a row after reset, before the run → preflight refuses.
 
 ---
@@ -249,6 +298,7 @@ but the tools reach the harness by a different path, and nobody has compared the
   ([completion-runtime.ts:197-204](../vendor/qvac-harness/lib/residency/completion-runtime.ts)); plugin tools come from
   `[...hostTools, ...exec, ...pluginTools]` ([harness.ts:687](../vendor/qvac-harness/lib/harness.ts)).
 - Not checked: whether the rendered tool list and catalog that reach the model are identical in order and text.
+  Since B3 each attempt records our side of that comparison (`bridge.tools.rendered`); the McpPlugin side is still missing.
 
 **Impact.** If the order or catalog differs, the student is trained on a prompt layout it will not see
 in deployment. That is small but systematic: it affects every trajectory.
@@ -257,7 +307,7 @@ in deployment. That is small but systematic: it affects every trajectory.
 
 | Option | How | Pros | Cons |
 |---|---|---|---|
-| A. Bridge as a harness plugin | A `HarnessPlugin` named `mcp` whose `setup` lists and shapes tools with our pinned fetch (ignoring the plugin context's fetch) and returns them. Pass it in `new Harness({ plugins: [...] })`. Tools without `egress` are left alone by `withFetch`, so our `execute` keeps its pinned fetch. | Tools land exactly where McpPlugin's would and get the same plugin treatment | Tools are listed once per Harness, not per attempt (fine: we open one Harness per attempt, and B3 locks the list anyway); still uses internals |
+| A. Bridge as a harness plugin | A `HarnessPlugin` named `mcp` whose `setup` lists and shapes tools with our pinned fetch (ignoring the plugin context's fetch) and returns them. Pass it in `new Harness({ plugins: [...] })`. Tools without `egress` are left alone by `withFetch`, so our `execute` keeps its pinned fetch. | Tools land exactly where McpPlugin's would and get the same plugin treatment | Tools are listed once per Harness, not per attempt (fine: we open one Harness per attempt, and B3 records the list each time); still uses internals |
 | B. Parity test | In a test, build tools both ways against the same fake server: `new McpPlugin(...).setup({ fetch: fake })` and the bridge. Compare `toSdkTools` / `renderedTools` output and, if possible, the full prompt. | Proves the claim and re-proves it on every pin bump | Test uses more internals |
 | C. Accept the difference | Document it | No work | Unknown systematic difference in all data |
 | D. Upstream opt-in | Ask Tether for "allow these private MCP servers for this host"; then use McpPlugin directly | Removes the bridge and this whole sheet's B5/B11 | Depends on another team; not in our control |
@@ -282,7 +332,8 @@ tool's `policyVersion`, and `localhost` becomes the tool's `resource` label in h
 
 **Impact.**
 - The same tool has a different `policyVersion` on machines with different ports, so anything keyed on it
-  (B3 hashes, paused-run resume, records) differs between machines.
+  (paused-run resume, records) differs between machines. B3's `toolsHash` is not affected: it is taken over the
+  rendered definitions, which carry no URL.
 - Records we export from harness data contain `localhost`, which deployment data never would.
 - Not seen by the model as far as checked.
 
@@ -451,7 +502,9 @@ the first two miss. D is not worth it while A holds.
 **What happens.** The bridge imports `listServerTools` and `serverTool` from `plugins/mcp/server.ts`, which is
 not public API. A pin bump can change them without breaking our build.
 
-**How.** Our current checks only catch an import error or a tool count other than 5. Changes they miss:
+**How.** Our current checks catch an import error, a tool count other than 5, and (since B3) a tool the harness
+drops. A shaping change is now *recorded* (the `toolsHash` changes with the harness pin), but nothing fails on it.
+Changes the checks miss:
 - `execute` starts reading another context field (`ctx.signal`, `ctx.policy`, credentials), which our wrapper does or doesn't pass;
 - new fields on the shaped tool (`landedWrite`, a new gate) that behave differently without `egress`;
 - a different shaping (description wording, defer rules) that changes what the model sees.
@@ -499,16 +552,15 @@ response only costs runner memory. A server-side bug is the only realistic cause
 **How / impact.**
 - `todo` and its 5 tools are hard-coded; a second env needs a copy.
 - `readEnv` ignores keys containing digits and does not strip quotes
-  ([02-todo-mcp.ts:122-128](../experiments/02-todo-mcp.ts)); a quoted token or `PORT2`-style key breaks silently.
-- `process.exit(0)` always, even when the run failed or crashed in a way that is caught; a batch script reading
-  exit codes would count everything as success.
-- No tests for the bridge itself.
+  ([02-todo-mcp.ts:142-147](../experiments/02-todo-mcp.ts)); a quoted token or `PORT2`-style key breaks silently.
+- ~~`process.exit(0)` always~~ Fixed with B1: exit codes `0` / `2` / `3`.
+- ~~No tests for the bridge itself~~ Fixed with B1–B3: `node --test runner-ts/test/*.test.ts` (29 tests on 2026-12-03).
 
 **Options.**
 
 | Option | How | Pros | Cons |
 |---|---|---|---|
-| A. Module in `runner-ts/` | `bridge/` module: per-env config (name, alias URL, lock file), plugin (B5), pinned fetch with logging (B2), cap (B12), signal (B8), guard (B10); its own tests with a fake MCP server | One place, tested, reused by every env | Some upfront work (planned for Phase 2 anyway) |
+| A. Module in `runner-ts/` | `bridge/` module: per-env config (name, alias URL, expected tools), plugin (B5), pinned fetch with logging (B2), cap (B12), signal (B8), guard (B10); its own tests with a fake MCP server | One place, tested, reused by every env | Some upfront work (planned for Phase 2 anyway) |
 | B. Keep patching the script | Fix the small bugs in place | Fast | Every env copies the problems |
 
 **Recommended: A, as part of the Phase 2 move.** Fix the exit code and env parsing (Node's `util.parseEnv`)
@@ -518,7 +570,7 @@ immediately, since they are one-liners.
 - [x] `runner-ts/bridge.ts` with tests; experiment imports it (2026-12-03, with B1).
 - [x] Non-zero exit on failure: `0` PASS, `2` FAIL, `3` INFRA (B1).
 - [ ] `.env` parsed with `util.parseEnv`.
-- [ ] Per-env config instead of the hard-coded `todo` and tool count (with B3).
+- [ ] Per-env config instead of the hard-coded `todo` and tool count (with the Phase 2 move).
 
 ---
 
@@ -528,7 +580,7 @@ These came up while reviewing the bridge. They sit in the runner or the env, but
 
 ### R1 — Approvals are always "yes" and not recorded
 
-The runner's `approve` callback returns `true` for every call ([02-todo-mcp.ts:51-54](../experiments/02-todo-mcp.ts))
+The runner's `approve` callback returns `true` for every call ([02-todo-mcp.ts:66-69](../experiments/02-todo-mcp.ts))
 and only prints it. In deployment every MCP call asks the user, who may say no.
 
 - **Impact:** trajectories never contain a refused call, and the decision is not in the saved record.
@@ -590,3 +642,5 @@ So nobody re-investigates these:
 | 2026-12-03 | Sheet created from a code review of the bridge at harness pin `9d7193c8`. |
 | 2026-12-03 | B1 done (A + C + D). Bridge moved to `runner-ts/`. R2 corrected and closed; R4 added. B2 and B13 partly done as a side effect. |
 | 2026-12-03 | B2 done (A): `wire.jsonl` per attempt, joined to `attempt.json` by `seq`. B9 gained an observation from the first real log. |
+| 2026-12-03 | B3 reframed: record the definitions the model saw with every attempt (A); the lock file is optional, not planned. B4 and B6 updated to match. B3 done (A) the same day. |
+| 2026-12-03 | Sheet brought up to date after B1–B3: header lists the runner files and attempt outputs; B4 marked partly done (health, tool listing); B5, B11, B13 and R1 text and line references refreshed; suggested order now covers only what is left. |

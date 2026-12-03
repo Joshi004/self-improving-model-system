@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import type { ToolExecuteContext } from '../../vendor/qvac-harness/index.ts'
+import { toSdkTool, type ToolExecuteContext } from '../../vendor/qvac-harness/index.ts'
 import { BridgeSetupError, capped, createBridge, headerSubset, INFRA_META, type WireLine } from '../bridge.ts'
 import { type FakeOptions, startFake, type Fake } from './fake-mcp.ts'
 
@@ -220,4 +220,48 @@ test('a failed wire write leaves the tool result alone and makes the attempt inf
   assert.equal(calls[0].outcome, 'ok')
   assert.equal(infra.ok, false)
   assert.deepEqual(infra.reasons, ['bridge wire: disk full'])
+})
+
+// --- B3: the tool definitions the model saw -------------------------------------------------
+
+test('the report keeps the rendered definitions the model saw, and the server listing as sent', async () => {
+  const { bridge, tools } = await bridgeOn()
+  const record = bridge.report().tools!
+  assert.deepEqual(record.rendered, tools.map((tool) => toSdkTool(tool)))
+  const [rendered] = record.rendered as unknown as {
+    name: string
+    deferLoading?: boolean
+    parameters: { properties: Record<string, unknown>; required: string[] }
+  }[]
+  // the harness's form, not the raw schema: an intent field first, and deferred
+  assert.equal(rendered.name, 'todo__complete_task')
+  assert.equal(rendered.deferLoading, true)
+  assert.deepEqual(rendered.parameters.required, ['intent', 'task_id'])
+  assert.deepEqual(
+    (record.server as { name: string }[]).map((entry) => entry.name),
+    ['complete_task', 'list_tasks']
+  )
+  assert.deepEqual((record.server[0] as { inputSchema: unknown }).inputSchema, {
+    type: 'object',
+    properties: { task_id: { type: 'integer' } },
+    required: ['task_id']
+  })
+  assert.match(record.hash, /^sha256:[0-9a-f]{64}$/)
+})
+
+test('the tools hash does not depend on the port, and changes with a description', async () => {
+  const first = (await bridgeOn()).bridge.report().tools!.hash
+  await fake!.close()
+  const second = (await bridgeOn()).bridge.report().tools!.hash
+  await fake!.close()
+  const edited = (await bridgeOn({ descriptions: { list_tasks: 'Lists tasks.' } })).bridge.report().tools!.hash
+  assert.equal(first, second)
+  assert.notEqual(first, edited)
+})
+
+test('setup fails when the harness drops a listed tool it cannot read', async () => {
+  fake = await startFake({ extraListed: [{ name: 'broken', inputSchema: 'not a schema' }] })
+  const bridge = createBridge({ name: 'todo', url: fake.url, expectedTools: 2 })
+  await assert.rejects(bridge.tools(), (err: Error) => err instanceof BridgeSetupError && /dropped .*: broken$/.test(err.message))
+  assert.equal(bridge.report().tools, null)
 })

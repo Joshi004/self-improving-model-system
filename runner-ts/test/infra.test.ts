@@ -11,10 +11,11 @@ const backendDown: Health = {
   error: 'HTTP 503'
 }
 const unreachable: Health = { ok: false, services: null, error: 'fetch failed (ECONNREFUSED)' }
-const clean: BridgeReport = { setup: [], calls: [], infra: { ok: true, reasons: [] } }
+const clean: BridgeReport = { setup: [], calls: [], tools: null, infra: { ok: true, reasons: [] } }
 const flagged: BridgeReport = {
   setup: [],
   calls: [],
+  tools: null,
   infra: { ok: false, reasons: ['todo__complete_task (c1): env backend_unreachable: POST /tasks/5/complete: ConnectError'] }
 }
 const verdict = (passed: boolean): Verdict => ({ task: 'todo/001', passed, reasons: [], warnings: [], details: {} })

@@ -15,6 +15,7 @@ import type { CompletionEvent } from '../vendor/qvac-harness/index.ts'
 import { createBridge } from '../runner-ts/bridge.ts'
 import { controlClient, type Health, type Verdict } from '../runner-ts/control.ts'
 import { EXIT_CODE, label } from '../runner-ts/infra.ts'
+import { harnessPin } from '../runner-ts/provenance.ts'
 import { jsonlWriter } from '../runner-ts/wire.ts'
 
 const TASK = 'todo/001'
@@ -107,6 +108,9 @@ const attempt = {
   model,
   prompt: PROMPT,
   defer: DEFER,
+  // which tool definitions the model saw (docs/04, B3): the full list is in bridge.tools
+  toolsHash: report.tools?.hash ?? null,
+  harness: harnessPin(),
   startedAt: started.toISOString(),
   durationMs: Date.now() - started.getTime(),
   label: result.label,

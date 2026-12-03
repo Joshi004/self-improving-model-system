@@ -14,6 +14,10 @@ export type Reply =
 
 export interface FakeOptions {
   readonly tools?: readonly string[]
+  // per tool name; default `The <name> tool.`
+  readonly descriptions?: Record<string, string>
+  // raw entries appended to the listing as they are, e.g. one the harness cannot read
+  readonly extraListed?: readonly unknown[]
   // per tool name; default `{ text: 'ok' }`
   readonly replies?: Record<string, (args: Record<string, unknown>) => Reply>
 }
@@ -69,11 +73,14 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
 
     if (method === 'tools/list') {
       return json({
-        tools: tools.map((name) => ({
-          name,
-          description: `The ${name} tool.`,
-          inputSchema: { type: 'object', properties: { task_id: { type: 'integer' } }, required: ['task_id'] }
-        }))
+        tools: [
+          ...tools.map((name) => ({
+            name,
+            description: options.descriptions?.[name] ?? `The ${name} tool.`,
+            inputSchema: { type: 'object', properties: { task_id: { type: 'integer' } }, required: ['task_id'] }
+          })),
+          ...(options.extraListed ?? [])
+        ]
       })
     }
 

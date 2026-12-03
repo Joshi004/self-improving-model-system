@@ -12,7 +12,13 @@
 // B2: every HTTP exchange (setup and tool calls) is also handed to an optional wire sink as one
 // line: request and response bodies (capped), session ids, times. runner-ts/wire.ts writes them
 // to the attempt's wire.jsonl; `seq` joins a line to its Exchange in attempt.json.
+//
+// B3: the report also keeps the tool definitions the model was given, as the harness renders
+// them (toSdkTool), with the server's own listing and a hash, so every attempt can later be turned
+// into a training example with the definitions it really ran with.
 
+import { createHash } from 'node:crypto'
+import { toSdkTool } from '../vendor/qvac-harness/index.ts'
 import type { ToolDefinition, ToolExecuteContext, ToolFetch, ToolFetchInit } from '../vendor/qvac-harness/index.ts'
 // Internal to the harness (not its public API): re-check on every pin bump (docs/04, B11).
 import { listServerTools, serverTool } from '../vendor/qvac-harness/plugins/mcp/server.ts'
@@ -108,9 +114,24 @@ export interface CallRecord {
   infra?: InfraFinding
 }
 
+// A tool exactly as the harness hands it to the model.
+export type RenderedTool = ReturnType<typeof toSdkTool>
+
+export interface ToolsRecord {
+  // `sha256:<hex>` of the rendered list, keys sorted: equal hashes mean the model saw the same tools
+  readonly hash: string
+  // what the model was given: McpPlugin's shaping, then the harness's rendering (intent field,
+  // flattened properties, deferLoading)
+  readonly rendered: RenderedTool[]
+  // the server's tools/list entries, as sent
+  readonly server: unknown[]
+}
+
 export interface BridgeReport {
   readonly setup: Exchange[]
   readonly calls: CallRecord[]
+  // null until tools() has succeeded
+  readonly tools: ToolsRecord | null
   readonly infra: { readonly ok: boolean; readonly reasons: string[] }
 }
 
@@ -141,6 +162,9 @@ export function createBridge(options: BridgeOptions): Bridge {
   const wireLimit = options.wireBodyLimit ?? WIRE_BODY_LIMIT
   const wireFailures: string[] = []
   let seq = 0
+  // filled from the setup's tools/list answers (every page)
+  let serverTools: unknown[] = []
+  let toolsRecord: ToolsRecord | null = null
 
   function writeLine(line: WireLine): void {
     try {
@@ -179,6 +203,9 @@ export function createBridge(options: BridgeOptions): Bridge {
         const text = await response.text()
         exchange.status = response.status
         answer = { status: response.status, headers: response.headers, text }
+        if (!call && method === 'tools/list') {
+          serverTools.push(...listedEntries(response.status, response.headers.get('content-type') ?? '', text))
+        }
         if (seen && method === 'tools/call') {
           readToolsCall(seen, response.status, response.headers.get('content-type') ?? '', text)
         }
@@ -257,6 +284,7 @@ export function createBridge(options: BridgeOptions): Bridge {
 
   return {
     async tools() {
+      serverTools = []
       let listed
       try {
         listed = await listServerTools(server, {
@@ -268,11 +296,27 @@ export function createBridge(options: BridgeOptions): Bridge {
         throw new BridgeSetupError(`cannot list tools at ${pinned}: ${err instanceof Error ? err.message : String(err)}`)
       }
 
+      // McpPlugin leaves out a tool whose listing it cannot read; the model would never see it
+      const kept = new Set(listed.map((tool) => tool.name))
+      const dropped = serverTools
+        .map((entry, index) => (isObject(entry) && typeof entry.name === 'string' ? entry.name : `#${index + 1}`))
+        .filter((name) => !kept.has(name))
+      if (dropped.length) {
+        throw new BridgeSetupError(`the harness dropped tools it could not read at ${pinned}: ${dropped.join(', ')}`)
+      }
+
       if (listed.length !== options.expectedTools) {
         throw new BridgeSetupError(`expected ${options.expectedTools} tools at ${pinned}, got ${listed.length}`)
       }
 
-      return listed.map((tool) => wrap(serverTool(server, tool, undefined)))
+      const tools = listed.map((tool) => wrap(serverTool(server, tool, undefined)))
+      const rendered = tools.map((tool) => toSdkTool(tool))
+      toolsRecord = {
+        hash: `sha256:${createHash('sha256').update(canonicalJson(rendered)).digest('hex')}`,
+        rendered,
+        server: serverTools
+      }
+      return tools
     },
 
     report() {
@@ -284,7 +328,7 @@ export function createBridge(options: BridgeOptions): Bridge {
         })
       // without its wire record an attempt cannot be audited, so it is not usable as data
       reasons.push(...wireFailures)
-      return { setup, calls, infra: { ok: reasons.length === 0, reasons } }
+      return { setup, calls, tools: toolsRecord, infra: { ok: reasons.length === 0, reasons } }
     }
   }
 }
@@ -339,6 +383,25 @@ function readToolsCall(seen: Seen, status: number, contentType: string, text: st
   if (isObject(marker)) {
     seen.envInfra = { kind: String(marker.kind ?? 'unknown'), detail: String(marker.detail ?? '') }
   }
+}
+
+// The tool entries of one tools/list page; nothing when the answer is not a readable 2xx.
+function listedEntries(status: number, contentType: string, text: string): unknown[] {
+  if (status < 200 || status >= 300) return []
+  try {
+    const message: unknown = JSON.parse(payloadOf(text, contentType))
+    const result = isObject(message) && isObject(message.result) ? message.result : {}
+    return Array.isArray(result.tools) ? result.tools : []
+  } catch {
+    return []
+  }
+}
+
+// JSON with object keys sorted at every level, so equal content always hashes the same.
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    isObject(inner) ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : inner
+  )
 }
 
 // An SSE answer carries the message in its last `data:` event.
