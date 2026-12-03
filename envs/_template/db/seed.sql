@@ -1,0 +1,2 @@
+-- Fixed ids and dates. End with a snapshot for the verifiers:
+-- INSERT INTO seed_items SELECT * FROM items;

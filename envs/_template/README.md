@@ -1,0 +1,22 @@
+# Environment template
+
+Copied from `envs/todo` (2026-12-03). The generic parts are ready to use; the app-specific parts are skeletons that point to the to-do app's version. **No code generator yet.**
+
+| Part | State |
+|---|---|
+| `control/` | **Generic, use as is.** Reset clears every table and re-runs `db/seed.sql`; verify loads `tasks/<app>/<id>/verifier.py`. Set `SIMS_ENV_NAME`. |
+| `compose.yaml`, `.env.example` | Generic: replace `APP` / `APP_` with the app name. |
+| `tests/conftest.py` | Generic: the `api` and `control` fixtures (reset before each test). |
+| `frontend/` | Shell: Vite + React + Tailwind + TanStack Query, nginx, the typed client and `useHighlights`. Write `src/App.tsx`. |
+| `backend/`, `mcp/`, `db/` | Skeletons: write the schema, seed, routes and tools. |
+
+## New environment checklist
+
+1. `cp -r envs/_template envs/<app>`, then replace `APP` / `APP_` everywhere.
+2. `db/schema.sql`: the tables, plus `activity` and the `seed_*` snapshot tables. `db/seed.sql`: fixed ids and dates, ending with the snapshot.
+3. `backend/app/main.py`: the routes. Every write logs an activity row; errors name the valid values.
+4. `mcp/server.py`: 3–6 tools through the backend API, documented like an API reference.
+5. `docker compose up -d --build`, then `cd frontend && npm install && npm run gen:api` (writes `src/api/schema.ts`), then write `src/App.tsx`.
+6. `tests/`: backend, MCP and control tests (copy them from `envs/todo/tests`).
+7. `tasks/<app>/001/`: `task.md` and `verifier.py`, plus gate tests (fails on the start state, passes on the correct end state, rejects near misses).
+8. Choose host ports that don't clash with other environments.

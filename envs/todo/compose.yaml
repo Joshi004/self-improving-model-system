@@ -1,0 +1,71 @@
+# The to-do environment: one Compose project per attempt.
+#   frontend :TODO_WEB_PORT      a person watches live (nginx serves React, forwards /api)
+#   backend  :TODO_API_PORT      REST API, the only writer of the DB (host port for debugging)
+#   mcp      :TODO_MCP_PORT      the agent's door (MCP over streamable HTTP at /mcp)
+#   control  :TODO_CONTROL_PORT  the orchestrator's hidden door: health / reset / verify
+#   db                           Postgres 16, internal only
+# Host ports listen on 127.0.0.1 only.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: todo
+      POSTGRES_PASSWORD: todo
+      POSTGRES_DB: todo
+    volumes:
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U todo -d todo"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql://todo:todo@db:5432/todo
+      SIMS_TODAY: ${SIMS_TODAY:-2026-12-03}
+    depends_on:
+      db: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${TODO_API_PORT:-8180}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  mcp:
+    build: ./mcp
+    environment:
+      BACKEND_URL: http://backend:8080
+    depends_on:
+      backend: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${TODO_MCP_PORT:-8100}:8000"
+
+  control:
+    build: ./control
+    environment:
+      DATABASE_URL: postgresql://todo:todo@db:5432/todo
+      SIMS_ENV_NAME: todo
+      SIMS_CONTROL_TOKEN: ${SIMS_CONTROL_TOKEN:?set SIMS_CONTROL_TOKEN in .env}
+      SIMS_TODAY: ${SIMS_TODAY:-2026-12-03}
+      BACKEND_URL: http://backend:8080
+      MCP_URL: http://mcp:8000/mcp
+    volumes:
+      - ./db/seed.sql:/db/seed.sql:ro
+      - ../../tasks/todo:/tasks/todo:ro
+    depends_on:
+      db: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${TODO_CONTROL_PORT:-9100}:9000"
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${TODO_WEB_PORT:-3100}:80"

@@ -49,19 +49,27 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
 - Experiment 01: a local Qwen3.5-2B solved a tool task inside the harness and the state check passed.
 - **Done when:** ✅ all of the above.
 
-### Phase 1: First environment, the to-do app as the template ⬜ next
-- **Builds:**
+### Phase 1: First environment, the to-do app as the template 🟨 built (2026-12-03); waiting for your sign-off
+- **Built:**
   - `envs/todo/` on the fixed stack: Postgres + FastAPI (with an activity log) + a React UI that refreshes live, in Compose.
-  - The MCP server (3–5 tools, calling the backend).
+  - The MCP server (5 tools, calling the backend).
   - The control API (reset / verify / health, with a token).
-  - `envs/_template/` taken from it.
-- **Steps:**
-  1. The app alone, in the UI.
-  2. The MCP door, tested by hand.
-  3. Experiment 02: qvac-harness + `McpPlugin` + local Qwen3.5-2B on one task, while you watch the UI.
-  4. The control API.
-- **Done when:** you watch the model solve a task live in the UI, and the verifier (reading Postgres) gives the right verdict.
-- **You own:** the first verifier.
+  - `tasks/todo/001` and its verifier.
+  - Experiment 02.
+  - `envs/_template/`.
+  - 26 checks in `envs/todo/tests`, including the verifier's gates.
+- **Change from the plan: the MCP door is a runner bridge, not `McpPlugin` directly.** qvac-harness refuses MCP servers on localhost or private addresses (a deliberate harness ADR). The runner instead:
+  - builds the tools with McpPlugin's own `listServerTools` and `serverTool`, so the model sees the same names, descriptions and `tool_search` deferral as in deployment;
+  - swaps only the transport, for a fetch pinned to the one MCP URL.
+
+  The harness's guard stays on for all other tools. We switch back to plain `McpPlugin` if Tether adds an opt-in.
+- **Experiment 02 (Qwen3.5-2B, 3 runs per mode):**
+  - deferred tools (the deployment default): **0/3**. The model loads `list_tasks` through `tool_search` but rarely loads `complete_task`.
+  - `defer: false`: **2/3**. The failed run over-completed (the "due today" trap, plus non-overdue tasks).
+  - The verifier's verdict was right in all 6 runs.
+- **Done when:** you watch the model solve a task live in the UI, and the verifier (reading Postgres) gives the right verdict. ✅ (with `DEFER=0`)
+- **You own:** the first verifier. **To do: review and sign off on `tasks/todo/001/verifier.py`.**
+- **Later option:** run the runner inside Docker for remote-teacher batches (Phase 3/4). Not for local GGUF: Docker on macOS has no GPU.
 
 ### Phase 2: Trajectories and verifier gates ⬜
 - **Builds:**
@@ -132,3 +140,4 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
 | Date | Change |
 |---|---|
 | 2026-12-03 | First interim version, from the discussions in `notes01.md` and `notes02.md` |
+| 2026-12-03 | Phase 1 built. MCP door via a runner bridge (the harness refuses localhost MCP). Deferred tools vs `defer: false` finding. See `notes03.md` |
