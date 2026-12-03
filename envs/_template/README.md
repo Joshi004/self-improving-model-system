@@ -13,10 +13,14 @@ Copied from `envs/todo` (2026-12-03). The generic parts are ready to use; the ap
 ## New environment checklist
 
 1. `cp -r envs/_template envs/<app>`, then replace `APP` / `APP_` everywhere.
-2. `db/schema.sql`: the tables, plus `activity` and the `seed_*` snapshot tables. `db/seed.sql`: fixed ids and dates, ending with the snapshot.
+2. `db/schema.sql`: the tables (each with a single-column primary key), plus `activity`. `db/seed.sql`: fixed ids and dates. No snapshot tables: `/reset` copies every table into schema `sims_seed`.
+   `verify.toml`: the tables and columns **not** compared (the activity log, timestamps the backend sets) and where the activity log is. Everything else is compared.
 3. `backend/app/main.py`: the routes. Every write logs an activity row; errors name the valid values.
 4. `mcp/server.py`: 3–6 tools through the backend API, documented like an API reference.
 5. `docker compose up -d --build`, then `cd frontend && npm install && npm run gen:api` (writes `src/api/schema.ts`), then write `src/App.tsx`.
 6. `tests/`: backend, MCP and control tests (copy them from `envs/todo/tests`).
-7. `tasks/<app>/001/`: `task.md` and `verifier.py`, plus gate tests (fails on the start state, passes on the correct end state, rejects near misses).
+7. `tasks/<app>/001/`:
+   - `task.md`;
+   - `verifier.py`: `verify(world)` works out the targets from `world.seed(...)` and must `return world.check([...expected changes...])` (`Change`, `Created`, `Deleted` from `sims.verify`). Shared code fails anything else that changed; the control service refuses any other return value;
+   - `gates.json`: correct cases and near misses. `uv run pytest tests/test_task_gates.py` runs them (and checks that the start state fails).
 8. Choose host ports that don't clash with other environments.

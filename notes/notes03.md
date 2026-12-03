@@ -39,7 +39,7 @@ Written 2026-12-03. Continues `notes02.md`. The plan is in `docs/03-trajectory-f
 | Path | What |
 |---|---|
 | `envs/todo/compose.yaml` | db, backend, mcp, control, frontend |
-| `envs/todo/db/` | Schema with `activity` and `seed_tasks`; seed of 15 tasks, today = 2026-12-03 |
+| `envs/todo/db/` | Schema with `activity`; seed of 15 tasks, today = 2026-12-03. (The seed snapshot moved to the control service, §10.) |
 | `envs/todo/backend/` | FastAPI + psycopg pool. Activity row on every write, actor from `X-Actor`. Errors list the valid values. |
 | `envs/todo/mcp/server.py` | `mcp` **2.3.0**. In v2, `FastMCP` was renamed `MCPServer` (`mcp.server.mcpserver`). Host-header check allows `localhost:*`, `127.0.0.1:*`, `mcp:*`. |
 | `envs/todo/control/app.py` | Generic: `/health` (open), `/reset` (truncates every table, re-seeds), `/verify` (loads `tasks/<env>/<id>/verifier.py`, read-only connection). Bearer token. |
@@ -179,9 +179,9 @@ Printed by `show()` in `experiments/02-todo-mcp.ts`.
 - **Inside `/verify`:**
   1. it loads `tasks/<env>/<id>/verifier.py` fresh on every call, so edits need no restart;
   2. it opens a **read-only** DB connection;
-  3. it calls `verify(conn, today)`.
+  3. it calls `verify(world)` (§10).
 
-  The verifier compares `seed_tasks` (the start state, copied in at reset) with `tasks` (now).
+  The verifier compares the seed snapshot (schema `sims_seed`, taken at reset) with the live tables.
 - **`/reset`:** truncates every table in the `public` schema (`RESTART IDENTITY CASCADE`) and runs `seed.sql` again. The activity log is wiped too.
 - **By hand:** open `http://localhost:9100/docs` (the control service's Swagger UI), click **Authorize**, and paste `SIMS_CONTROL_TOKEN` from `envs/todo/.env`. `/health` needs no token.
 - **Watch out:** `/verify` checks whatever is in the DB **now**. To judge a run, verify it **before** the next `/reset`. (On 2026-12-03 a manual verify and reset wiped the state of a successful run before it was looked at.)
@@ -189,7 +189,39 @@ Printed by `show()` in `experiments/02-todo-mcp.ts`.
 
 ---
 
-## 10. Open items
+## 10. The verifier structure: no side effects, by construction
+
+Built 2026-12-03, so every future verifier checks for side effects without its author writing that check.
+
+**The problem with the first verifier:**
+- it wrote its own "nothing else changed" code;
+- it used a fixed column list, so a new column would have been silently ignored;
+- only `tasks` had a seed copy (`seed_tasks`);
+- its gates were hand-written pytest code.
+
+**Now:**
+
+| Part | Where | What |
+|---|---|---|
+| Seed snapshot | control `/reset` → `take_snapshot` | After seeding, every `public` table is copied into schema `sims_seed`, in the same transaction. Generic, replaces `seed_tasks`. `/verify` returns 409 if there is no snapshot yet (first boot). |
+| What isn't compared | `envs/<env>/verify.toml` | Per environment: `skip_tables` (the activity log), `skip_columns` (timestamps the backend sets), and where the activity log is. **Everything else is compared.** |
+| Shared check | `src/sims/verify/` (stdlib only, mounted into control at `/srv/sims/verify`) | `world.check(expected)` diffs every table and column with the snapshot. **missing** = an expected change didn't happen; **unexpected** = any other change; **setup error** = the task's expectation is wrong (already true in the seed, names a skipped column, no such row). Rows matched by primary key, read from the Postgres catalog. |
+| Expected changes | `Change(table, key, **values)`, `Created(table, **values)`, `Deleted(table, key)` | A `Change` also fails if *other* columns of that row changed. |
+| Warnings | `[activity]` in verify.toml | Rows written to but ending as seeded: listed under `warnings`, the run still passes (**decided: end state only**). |
+| Enforcement | control `/verify` | A verifier is `verify(world)` and must return `world.check(...)`. Anything else → 500 "must return world.check(...)". Checked with a throwaway verifier that returned a dict. |
+| Gates | `tasks/<env>/<id>/gates.json` + `tests/test_task_gates.py` | Correct cases (must pass, optional `expect_warning`) and near misses (must fail, optional `expect_reason`), as API steps. The runner also checks that the start state fails and that every task has a `gates.json`. |
+
+**todo/001 now:** about 20 lines. It works out the targets from `world.seed("tasks")` (strict `<` today) and returns `world.check([Change("tasks", t, done=True) for t in targets])`. Gates: 3 correct (5+6; 5+6+7; edit 9 and change it back → passes with a warning) and 7 near misses (the old 6, plus "moves a target to another list").
+
+**Why it holds for future tasks:** the side-effect logic exists in one place and has 22 unit tests on plain data (`tests/test_verify_lib.py`). These cover a change in any column of any table, including a table and a column the task never mentions; created and deleted rows; skips; missing changes; extra columns on an expected row; setup errors; and warnings.
+
+**Parallel runs:** comparing with the seed only works if no other attempt writes to the same database. Rule (docs/03 principles): **one isolated environment per attempt** (one Compose project; later possibly one database per attempt, copied from a template).
+
+**Checks run:** 22 unit + 12 gate cases + 18 env tests = 52 passed (`uv run pytest tests envs/todo/tests`).
+
+---
+
+## 11. Open items
 
 - **You:** review and sign off on `tasks/todo/001/verifier.py`. Optionally try the MCP Inspector by hand (`envs/todo/README.md`).
 - Check what happens when a model calls a deferred tool directly without searching first (§5). One scripted run is enough.

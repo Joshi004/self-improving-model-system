@@ -19,4 +19,4 @@
 
 **Traps:** task 8 (due today), task 7 (already done), and overdue tasks in other lists (1, 11).
 
-**Verifier:** `verifier.py`. Gates (near misses) are in `envs/todo/tests/test_control.py`. The full task format comes in Phase 2.
+**Verifier:** `verifier.py` decides the targets and expects `done = true` on each; the shared `world.check` (`src/sims/verify`) fails any other change. **Gates:** `gates.json` (3 correct cases, 7 near misses), run by `uv run pytest tests/test_task_gates.py`. The full task format comes in Phase 2.

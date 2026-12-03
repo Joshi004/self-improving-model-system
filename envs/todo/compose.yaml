@@ -57,7 +57,9 @@ services:
       MCP_URL: http://mcp:8000/mcp
     volumes:
       - ./db/seed.sql:/db/seed.sql:ro
+      - ./verify.toml:/env/verify.toml:ro
       - ../../tasks/todo:/tasks/todo:ro
+      - ../../src/sims/verify:/srv/sims/verify:ro   # the shared verifier code
     depends_on:
       db: { condition: service_healthy }
     ports:

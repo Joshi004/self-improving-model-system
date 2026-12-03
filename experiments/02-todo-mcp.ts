@@ -95,10 +95,13 @@ await harness.close()
 const verdict = (await control('/verify', { task: TASK })) as {
   passed: boolean
   reasons: string[]
+  warnings: string[]
   details: Record<string, unknown>
 }
-console.log(`\n\nverifier: ${verdict.passed ? 'PASS' : 'FAIL'}  ${JSON.stringify(verdict.details)}`)
+const { targets, done_now } = verdict.details
+console.log(`\n\nverifier: ${verdict.passed ? 'PASS' : 'FAIL'}  targets ${JSON.stringify(targets)}, done now ${JSON.stringify(done_now)}`)
 for (const reason of verdict.reasons) console.log(`  - ${reason}`)
+for (const warning of verdict.warnings) console.log(`  ! warning: ${warning}`)
 console.log(`${toolCalls} tool calls, ${((Date.now() - started) / 1000).toFixed(1)} s`)
 process.exit(0)
 

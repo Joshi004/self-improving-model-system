@@ -1,0 +1,15 @@
+# How verifiers compare the to-do app with its seed (read by the control service).
+# Everything not listed here is compared: every table, every column.
+
+[compare]
+# The activity log grows with every write; it is read for warnings, not compared.
+skip_tables = ["activity"]
+# Set by the backend on every write: a task that changes gets new timestamps anyway.
+skip_columns = ["tasks.updated_at", "tasks.completed_at"]
+
+# Where to find which rows were written to. A row that was written to but ends as seeded is
+# reported under "warnings" (changed and changed back); it does not fail the run.
+[activity]
+table = "activity"
+row_table = "tasks"
+row_column = "task_id"

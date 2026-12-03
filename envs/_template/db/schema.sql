@@ -1,7 +1,8 @@
 -- APP's world state. Conventions every environment keeps:
 --   * an `activity` table: one row per change, with its actor (agent / ui / api);
---   * `seed_<table>` copies of the tables a verifier compares ("nothing else changed"),
---     filled at the end of seed.sql;
+--   * every compared table has a single-column primary key (verifiers match rows by it);
+--   * no snapshot tables: the control service copies every table into schema sims_seed at
+--     each /reset, and verifiers compare against that;
 --   * fixed ids and dates in seed.sql, and "today" from SIMS_TODAY.
 
 CREATE TABLE activity (
@@ -15,4 +16,3 @@ CREATE TABLE activity (
 );
 
 -- CREATE TABLE items (...);
--- CREATE TABLE seed_items (LIKE items);

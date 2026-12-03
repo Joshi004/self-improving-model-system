@@ -30,6 +30,5 @@ CREATE TABLE activity (
     after   jsonb
 );
 
--- A copy of `tasks` as seeded, so a verifier can check "nothing else changed".
--- Only the control service writes it (at seed/reset); the backend never touches it.
-CREATE TABLE seed_tasks (LIKE tasks);
+-- The seed snapshot verifiers compare against is not defined here: the control service copies
+-- every table into schema sims_seed at each /reset (src/sims/verify, take_snapshot).

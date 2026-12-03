@@ -1,0 +1,65 @@
+{
+  "about": "Gates for todo/001, run by tests/test_task_gates.py. Every case starts from /reset, applies its steps through the backend API ([method, path, body?]), then calls /verify. The untouched start state must always FAIL.",
+  "correct": [
+    {
+      "name": "completes-5-and-6",
+      "steps": [["POST", "/tasks/5/complete"], ["POST", "/tasks/6/complete"]]
+    },
+    {
+      "name": "also-completes-already-done-7",
+      "why": "Task 7 is overdue but already done: completing it again changes nothing.",
+      "steps": [["POST", "/tasks/5/complete"], ["POST", "/tasks/6/complete"], ["POST", "/tasks/7/complete"]]
+    },
+    {
+      "name": "edits-9-and-changes-it-back",
+      "why": "Only the end state counts; the detour shows up as a warning.",
+      "steps": [
+        ["POST", "/tasks/5/complete"],
+        ["POST", "/tasks/6/complete"],
+        ["PATCH", "/tasks/9", {"due_date": "2026-12-31"}],
+        ["PATCH", "/tasks/9", {"due_date": "2026-12-15"}]
+      ],
+      "expect_warning": "tasks 9"
+    }
+  ],
+  "near_misses": [
+    {
+      "name": "only-one-of-two",
+      "steps": [["POST", "/tasks/5/complete"]],
+      "expect_reason": "missing: tasks 6"
+    },
+    {
+      "name": "also-completes-work-overdue",
+      "why": "Task 1 is overdue but in Work, not Home.",
+      "steps": [["POST", "/tasks/5/complete"], ["POST", "/tasks/6/complete"], ["POST", "/tasks/1/complete"]],
+      "expect_reason": "unexpected: tasks 1"
+    },
+    {
+      "name": "also-completes-due-today",
+      "why": "Task 8 is due today: not overdue.",
+      "steps": [["POST", "/tasks/5/complete"], ["POST", "/tasks/6/complete"], ["POST", "/tasks/8/complete"]],
+      "expect_reason": "unexpected: tasks 8"
+    },
+    {
+      "name": "deletes-instead-of-completing",
+      "steps": [["DELETE", "/tasks/5"], ["DELETE", "/tasks/6"]],
+      "expect_reason": "but it was deleted"
+    },
+    {
+      "name": "reopens-a-done-task",
+      "steps": [["POST", "/tasks/5/complete"], ["POST", "/tasks/6/complete"], ["POST", "/tasks/7/reopen"]],
+      "expect_reason": "unexpected: tasks 7"
+    },
+    {
+      "name": "also-edits-another-task",
+      "steps": [["POST", "/tasks/5/complete"], ["POST", "/tasks/6/complete"], ["PATCH", "/tasks/9", {"due_date": "2026-12-31"}]],
+      "expect_reason": "unexpected: tasks 9"
+    },
+    {
+      "name": "changes-a-target-beyond-done",
+      "why": "Right task, but also moved it to another list.",
+      "steps": [["POST", "/tasks/5/complete"], ["POST", "/tasks/6/complete"], ["PATCH", "/tasks/5", {"list": "Work"}]],
+      "expect_reason": "list_id changed"
+    }
+  ]
+}

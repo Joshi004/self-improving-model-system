@@ -1,2 +1,2 @@
--- Fixed ids and dates. End with a snapshot for the verifiers:
--- INSERT INTO seed_items SELECT * FROM items;
+-- Fixed ids and dates. The control service snapshots the result at every /reset.
+-- If a table uses a serial id, end with: SELECT setval('items_id_seq', (SELECT max(id) FROM items));

@@ -1,8 +1,13 @@
 """The control door: only the orchestrator uses it, never the agent.
 
 - GET  /health  : the database, backend and MCP server are all up (no token: reveals nothing)
-- POST /reset   : put the world back to the seed, in one transaction
+- POST /reset   : put the world back to the seed and snapshot it (schema sims_seed), in one
+                  transaction
 - POST /verify  : run a task's verifier against the real database (read-only)
+
+Verifiers are `verify(world) -> Verdict` and must return `world.check(...)` (src/sims/verify,
+mounted at /srv/sims/verify): check() compares every table and column with the snapshot and
+fails any change the task did not expect. A verifier that returns anything else is refused.
 
 reset and verify need `Authorization: Bearer $SIMS_CONTROL_TOKEN`. The port is not routed
 through nginx and is not reachable through the agent's tools.
@@ -14,6 +19,7 @@ import hmac
 import importlib.util
 import os
 import re
+import tomllib
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -25,6 +31,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
+from sims.verify import World, has_snapshot, is_checked, take_snapshot
+
 DATABASE_URL = os.environ["DATABASE_URL"]
 TOKEN = os.environ["SIMS_CONTROL_TOKEN"]
 TODAY = date.fromisoformat(os.environ.get("SIMS_TODAY", "2026-12-03"))
@@ -33,6 +41,8 @@ MCP_URL = os.environ.get("MCP_URL", "http://mcp:8000/mcp")
 ENV_NAME = os.environ["SIMS_ENV_NAME"]
 TASKS_DIR = Path(os.environ.get("TASKS_DIR", "/tasks"))
 SEED_SQL = Path(os.environ.get("SEED_SQL", "/db/seed.sql"))
+# How this environment is compared with its seed: skipped tables/columns, the activity log.
+VERIFY_CONFIG = Path(os.environ.get("VERIFY_CONFIG", "/env/verify.toml"))
 
 TASK_ID = re.compile(r"^[a-z0-9_-]+/[a-z0-9_-]+$")
 
@@ -57,7 +67,13 @@ class Verdict(BaseModel):
     task: str
     passed: bool
     reasons: list[str]
+    warnings: list[str] = []
     details: dict[str, Any] = {}
+
+
+def _config() -> dict[str, Any]:
+    # read on every call, like the verifiers, so an edit takes effect without a restart
+    return tomllib.loads(VERIFY_CONFIG.read_text()) if VERIFY_CONFIG.is_file() else {}
 
 
 @app.get("/health")
@@ -87,6 +103,7 @@ def health() -> dict[str, str]:
 
 @app.post("/reset", dependencies=[Depends(require_token)])
 def reset() -> dict[str, str]:
+    skip_tables = _config().get("compare", {}).get("skip_tables", [])
     with psycopg.connect(DATABASE_URL) as conn:  # one transaction: commit on success
         # every table in the app's schema, so this service fits any environment unchanged
         tables = [
@@ -95,6 +112,11 @@ def reset() -> dict[str, str]:
         ]
         conn.execute(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE")
         conn.execute(SEED_SQL.read_text())
+        # the start state every verifier compares against
+        try:
+            take_snapshot(conn, skip_tables)
+        except ValueError as e:
+            raise HTTPException(500, f"cannot snapshot the seed: {e}") from e
     return {"status": "reset"}
 
 
@@ -116,5 +138,18 @@ def verify(body: VerifyRequest) -> Verdict:
     verify_fn = _load_verifier(body.task)
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
         conn.read_only = True  # a verifier can look, never touch
-        result = verify_fn(conn, TODAY)
-    return Verdict(task=body.task, **result)
+        if not has_snapshot(conn):
+            raise HTTPException(409, "no seed snapshot: call /reset first")
+        result = verify_fn(World(conn, TODAY, _config()))
+    if not is_checked(result):
+        raise HTTPException(
+            500,
+            f"the verifier for {body.task} must return world.check(...), not {type(result).__name__}",
+        )
+    return Verdict(
+        task=body.task,
+        passed=result.passed,
+        reasons=result.reasons,
+        warnings=result.warnings,
+        details=result.details,
+    )

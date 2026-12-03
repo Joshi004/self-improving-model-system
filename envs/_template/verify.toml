@@ -1,0 +1,12 @@
+# How verifiers compare APP with its seed (read by the control service).
+# Everything not listed here is compared: every table, every column.
+
+[compare]
+skip_tables = ["activity"]                  # the log: read for warnings, not compared
+skip_columns = ["items.updated_at"]         # columns the backend sets on every write
+
+# Optional: rows written to but ending as seeded are reported as warnings.
+[activity]
+table = "activity"
+row_table = "items"
+row_column = "item_id"

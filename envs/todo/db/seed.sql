@@ -30,4 +30,3 @@ INSERT INTO tasks (id, list_id, title, notes, due_date, priority, done, complete
 
 SELECT setval('tasks_id_seq', (SELECT max(id) FROM tasks));
 
-INSERT INTO seed_tasks SELECT * FROM tasks;

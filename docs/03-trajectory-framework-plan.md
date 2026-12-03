@@ -22,6 +22,8 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
 ## Principles
 
 - **The verifier is the source of truth.** It checks the app's final state (database or files), not what the agent says. Every verifier passes gates before use: it fails on the start state, passes on the correct end state, and rejects near misses.
+- **A verifier states only the expected changes; shared code fails everything else.** `world.check()` (`src/sims/verify`) compares every table and column with the seed snapshot. The control service refuses a verifier that doesn't return its result. Every task ships `gates.json`, run by one generic test.
+- **One isolated environment per attempt.** Attempts never share a database, so "compare everything with the seed" stays valid when attempts run in parallel.
 - **The agent and the environment are separate.** The harness and model run outside the environment and reach it only through the agent door. Reset and verify use a hidden, token-protected control door.
 - **Data must match deployment.** Trajectories are recorded **inside qvac-harness**, at a **pinned commit**, with the **student's profile** (model name, context window, tokenizer). Clean *actions*, realistic *situations*.
 - **Record everything from day one:** the exact model requests, raw and repaired tool calls, harness commit, model and settings, environment and task version, verdict, token use, and profile.
@@ -141,3 +143,4 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
 |---|---|
 | 2026-12-03 | First interim version, from the discussions in `notes01.md` and `notes02.md` |
 | 2026-12-03 | Phase 1 built. MCP door via a runner bridge (the harness refuses localhost MCP). Deferred tools vs `defer: false` finding. See `notes03.md` |
+| 2026-12-03 | Shared verifier structure (`src/sims/verify`, seed snapshot at reset, `gates.json` + generic gate test); two new principles. See `notes03.md` §10 |
