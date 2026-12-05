@@ -56,3 +56,14 @@ test('no verdict and no other reason is still INFRA', () => {
     reasons: ['no verdict']
   })
 })
+
+test('the run is judged on the date it was stamped with, or it is INFRA', () => {
+  const base = { preHealth: healthy, postHealth: healthy, bridge: clean, errors: [] }
+  const judged = (today: string): Verdict => ({ ...verdict(true), details: { today } })
+  assert.deepEqual(label({ ...base, verdict: judged('2026-12-03'), today: '2026-12-03' }), { label: 'PASS', reasons: [] })
+  assert.deepEqual(label({ ...base, verdict: judged('2026-12-03'), today: '2026-12-05' }), {
+    label: 'INFRA',
+    reasons: ['clock: run stamped 2026-12-05, verifier used 2026-12-03']
+  })
+  assert.equal(label({ ...base, verdict: verdict(false), today: '2026-12-03' }).label, 'FAIL', 'no date in the verdict: no check')
+})

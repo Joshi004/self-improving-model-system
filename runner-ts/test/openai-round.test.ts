@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Harness } from '../../vendor/qvac-harness/index.ts'
 import type { ModelRoundIo, ModelRoundRequest, ToolDefinition } from '../../vendor/qvac-harness/index.ts'
+import { frozenClock } from '../clock.ts'
 import { label } from '../infra.ts'
 import type { RemoteModel } from '../models.ts'
 import { bitdeerEndpoint, openaiRound, type ModelLine } from '../openai-round.ts'
@@ -239,7 +240,7 @@ test('the real endpoint refuses any host but Bitdeer, and a missing key', () => 
   assert.deepEqual(bitdeerEndpoint({ BITDEER_API_KEY: 'k' }), { baseUrl: 'https://api-inference.bitdeer.ai/v1', apiKey: 'k' })
 })
 
-test('end to end through the harness: a tool call, its result, then the answer', async () => {
+test('end to end through the harness: a tool call, its result, then the answer, stamped with the world date', async () => {
   const calls: unknown[] = []
   const add: ToolDefinition = {
     name: 'add',
@@ -264,7 +265,8 @@ test('end to end through the harness: a tool call, its result, then the answer',
           agent: { ctxSize: model.ctxSize },
           messages: [{ role: 'user', content: 'What is 2 + 3?' }],
           tools: [add],
-          modelRound: round.port
+          modelRound: round.port,
+          now: frozenClock('2026-12-03').now
         })) {
           if (event.type === 'content') text += event.text
         }
@@ -274,6 +276,9 @@ test('end to end through the harness: a tool call, its result, then the answer',
 
       assert.deepEqual(calls, [{ a: 2, b: 3 }])
       assert.match(text, /The sum is 5\./)
+      const first = requests[0].body.messages as { role: string; content: string }[]
+      const user = first.filter((message) => message.role === 'user').at(-1)?.content ?? ''
+      assert.match(user, /\[Current local time: Thursday 2026-12-03 10:00:00 /, 'the frozen clock, not the machine')
       const second = requests[1].body.messages as { role: string; tool_call_id?: string; content: string }[]
       const result = second.find((message) => message.role === 'tool')
       assert.equal(result?.tool_call_id, 'c1')

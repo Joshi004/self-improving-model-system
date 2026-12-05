@@ -126,6 +126,9 @@ stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
   - A result index and pass rates.
   - 15–20 hand-written tasks on the to-do app and a second app.
   - Faster resets (a template database) if needed.
+  - Optional, for date variety in training data: seed dates stored as offsets from "today", and `SIMS_TODAY` picked
+    per attempt. The runner already stamps each run with the env's date (docs/04 R5) and verifiers work from
+    `world.today`, so only the seed changes.
 - **Done when:** 200 attempts complete, pass rates exist per task, and 20 trajectories have been read by hand.
 
 ### Phase 4: Teacher shaped for the student ⬜
@@ -179,4 +182,5 @@ The connector and the remote fold moved to Phase 1.5. What is left:
 | 2026-12-03 | First interim version, from the discussions in `notes01.md` and `notes02.md` |
 | 2026-12-03 | Phase 1 built. MCP door via a runner bridge (the harness refuses localhost MCP). Deferred tools vs `defer: false` finding. See `notes03.md` |
 | 2026-12-03 | Shared verifier structure (`src/sims/verify`, seed snapshot at reset, `gates.json` + generic gate test); two new principles. See `notes03.md` §10 |
+| 2026-12-06 | One clock per attempt: the harness is stamped with the env's `today`, not the machine's (docs/04 R5). Phase 3 gains the optional relative-dates item |
 | 2026-12-05 | Phase 1.5 added (teacher through the harness, moved ahead of Phase 2) and built: Bitdeer connector, model log, remote fold as an opt-in harness branch. Phase 4 reduced to what is left |

@@ -54,12 +54,13 @@ Status: ☑ done · ◐ partly done · ☐ open · ⏸ waits for a trigger (name
 | R2 | Backend outages look like tool errors | Medium | Backend errors | Template rule: structured infra errors from the MCP server | ☑ Done 2026-12-03 (with B1-D) |
 | R3 | `exec` would open a side door to the control token | Low (off today) | If `exec` is enabled | Keep `exec` off; the runner checks before start that no `exec` tool is offered | ☐ Open |
 | R4 | Model-side failures are not labelled INFRA unless the run throws | Medium | Gateway or model load problems | Label runs whose harness emits an `error` event of a non-model kind | ◐ Remote model done (2026-12-05); local model open |
+| R5 | The model is shown the machine's date, not the world's | High | Any task about dates, any day but the world's | Freeze the harness clock at the env's `today`; INFRA if the verifier used another date | ☑ Done 2026-12-06 |
 
 **Status after the review of 2026-12-04.** Every bridge item (B1–B13) has a decision.
 
 | Group | Items |
 |---|---|
-| Done | B1, B2, B3, B4, R2 |
+| Done | B1, B2, B3, B4, R2, R5 |
 | Closed or skipped: no work needed | B5, B6, B10, B11, B12 |
 | Deferred until a trigger | B8 (when a run time limit is added), B13 rest (Phase 2 runner work) |
 | Close with Phase 3 (one stack per attempt) | B7, B9 |
@@ -710,6 +711,20 @@ the run. The second case is only printed, so the attempt is judged by the verifi
   budget stop is not infra (the model's own loop), and a malformed tool call is the model's. Still open: an `error`
   event from a **local** model run (option A above).
 
+### R5 — The model is shown the machine's date, not the world's ☑ Done 2026-12-06
+
+The env's world has a fixed "today" (`SIMS_TODAY`, 2026-12-03): the seed, the tools' `today` and the verifier
+use it. The harness stamps the user turn with the machine's clock (`[Current local time: ...]`). On 2026-12-05,
+GLM-5.3 saw both dates, took the machine's, and also completed a task due on the world's "today": FAIL
+(notes04 §7). The verdict depended on the day the test ran.
+
+- **Fix:** before the run, the runner reads the world's date from the env (`GET /meta/today`, the source of the
+  tools' `today`) and passes the harness a clock frozen at that date, 10:00 local (`now`, a harness option made for
+  this; `runner-ts/clock.ts`). `attempt.json` records it under `clock`. If the verdict's `today` differs from the
+  stamped date, `label()` gives INFRA (`clock: run stamped <a>, verifier used <b>`).
+- **Result:** todo/001 passes on GLM-5.3 and on local Qwen (2026-12-06), task 8 left open.
+- **Left:** the stamp's UTC offset is the machine's; the same everywhere once runs move to other hosts (Phase 3).
+
 ## Checked and fine (no action)
 
 So nobody re-investigates these:
@@ -736,4 +751,5 @@ So nobody re-investigates these:
 | 2026-12-03 | Sheet brought up to date after B1–B3: header lists the runner files and attempt outputs; B4 marked partly done (health, tool listing); B5, B11, B13 and R1 text and line references refreshed; suggested order now covers only what is left. |
 | 2026-12-03 | Decided: one Compose stack per attempt (docs/03 Phase 3) is the fix for sharing. B4 done without a seed fingerprint (`/reset` is one transaction). B7 and B9 close with Phase 3, with "one runner per stack" until then. B8 keeps A + B (protects the attempt's own verdict), drops fencing. B10 now names stateless servers directly. R3's check stands on its own. |
 | 2026-12-04 | Review of B5–B13. Closed or skipped (no work): B5 (route checked in code, nothing model-visible differs), B6 (URL never reaches the model), B10 (only 400 comes before any tool runs), B11 (one manual `toolsHash` check per pin bump), B12 (no data impact). Deferred: B8 until a run time limit exists, with the "cancel through the harness and wait" rule; B13's rest to Phase 2. B7 and B9 wait for Phase 3; B9 noted as not shared today. Rules collected at the top of the sheet. |
+| 2026-12-06 | R5 added and done: the harness clock is frozen at the env's `today` (`runner-ts/clock.ts`); a date mismatch is INFRA. |
 | 2026-12-05 | R4 half done: remote-model failures are infra reasons (`runner-ts/openai-round.ts`, `label()` reads its report). Local-model `error` events still open. |

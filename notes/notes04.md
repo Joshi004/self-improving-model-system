@@ -82,7 +82,10 @@ Seen in a spike with a stub port:
 
 - todo/001 on GLM-5.3 (32K): 4 requests, 15 s, 8.5K prompt + 3.5K output tokens. Labelled FAIL: it
   also completed task 8, due on the env's "today" (12-03). The harness stamps the user turn with the
-  machine's date (12-05); the model saw both dates. To fix in the env or the run clock.
+  machine's date (12-05); the model saw both dates.
+- Fixed 2026-12-06 (docs/04 R5): the runner reads the env's date (`GET /meta/today`) and freezes the harness
+  clock (`now`) at it, 10:00 local. The model now sees "Thursday 2026-12-03" in the stamp and in the tools. Rerun:
+  GLM-5.3 PASS (4 requests, 6.7K prompt + 0.8K output tokens, 6.5 s), local Qwen PASS, task 8 left open in both.
 - Fold, live (scratch script, GLM-5.3 at 4K): five long pages read one per round; the request reached
   3,576 tokens (trigger 3,072), one summary was asked, the next request fell to 2,240 tokens, and the
   answer needed a code from page 1, which only the summary still held: correct.

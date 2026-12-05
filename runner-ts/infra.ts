@@ -17,6 +17,8 @@ export interface AttemptFacts {
   // reset, bridge setup, a crashed run, verify: whatever stopped the attempt
   readonly errors: readonly string[]
   readonly verdict?: Verdict | undefined
+  // the world date the run was stamped with (runner-ts/clock.ts); the verifier must have used the same
+  readonly today?: string | undefined
 }
 
 export interface Labelled {
@@ -26,7 +28,7 @@ export interface Labelled {
 
 export const EXIT_CODE: Record<Label, number> = { PASS: 0, FAIL: 2, INFRA: 3 }
 
-export function label({ preHealth, postHealth, bridge, model, errors, verdict }: AttemptFacts): Labelled {
+export function label({ preHealth, postHealth, bridge, model, errors, verdict, today }: AttemptFacts): Labelled {
   const reasons: string[] = []
   if (!preHealth.ok) {
     reasons.push(`env unhealthy before start: ${describeHealth(preHealth)}`)
@@ -37,6 +39,12 @@ export function label({ preHealth, postHealth, bridge, model, errors, verdict }:
   reasons.push(...(model?.infra.reasons ?? []))
   if (postHealth && !postHealth.ok) {
     reasons.push(`env unhealthy after the run: ${describeHealth(postHealth)}`)
+  }
+
+  // two dates in one attempt make its verdict meaningless (notes04 §7)
+  const judged = verdict?.details.today
+  if (today && typeof judged === 'string' && judged !== today) {
+    reasons.push(`clock: run stamped ${today}, verifier used ${judged}`)
   }
 
   if (!verdict && reasons.length === 0) {

@@ -12,12 +12,15 @@
 // The model comes from config/runner.json ("model": "local" or a remote entry; config/README.md).
 // A remote model answers each round while the harness runs the loop for its student (docs/03,
 // Phase 1.5); every model request is logged in model.jsonl.
+// The harness clock is frozen at the env's "today" (runner-ts/clock.ts), so the date the model is
+// shown, the tools' date and the verifier's date are one, whatever day the test runs.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { Harness } from '../vendor/qvac-harness/index.ts'
 import type { CompletionEvent } from '../vendor/qvac-harness/index.ts'
 import { createBridge } from '../runner-ts/bridge.ts'
 import { readEnvFile } from '../runner-ts/dotenv.ts'
+import { frozenClock, localIso, worldToday, type FrozenClock } from '../runner-ts/clock.ts'
 import { controlClient, type Health, type Verdict } from '../runner-ts/control.ts'
 import { EXIT_CODE, label } from '../runner-ts/infra.ts'
 import { loadRunnerConfig, selectedModel } from '../runner-ts/models.ts'
@@ -30,6 +33,7 @@ const PROMPT = 'Mark every overdue task in my Home list as done.'
 const env = readEnvFile(new URL('../envs/todo/.env', import.meta.url))
 const MCP_URL = `http://localhost:${env.TODO_MCP_PORT}/mcp`
 const CONTROL_URL = `http://localhost:${env.TODO_CONTROL_PORT}`
+const API_URL = `http://localhost:${env.TODO_API_PORT}`
 const DEFER = process.env.DEFER !== '0'
 const choice = selectedModel(loadRunnerConfig(), process.env.MODEL)
 const remote = choice.type === 'remote' ? choice.remote : null
@@ -61,6 +65,7 @@ const rounds =
 const errors: string[] = []
 let postHealth: Health | undefined
 let verdict: Verdict | undefined
+let clock: FrozenClock | undefined
 let toolCalls = 0
 
 const shown =
@@ -72,8 +77,11 @@ console.log(`\n=== ${TASK} (${shown}) ===\nuser: ${PROMPT}\n`)
 
 const preHealth = await control.health()
 if (preHealth.ok && (await step('reset', () => control.reset()))) {
-  const tools = await step('bridge setup', () => bridge.tools())
-  if (tools) {
+  clock = await step('world today', async () => frozenClock(await worldToday(API_URL)))
+  const tools = clock && (await step('bridge setup', () => bridge.tools()))
+  if (clock && tools) {
+    console.log(`today: ${clock.today} (the env's), stamped ${localIso(clock.at)}`)
+    const { now } = clock
     console.log(`tools: ${tools.map((t) => `${t.name}${t.defer ? ' (deferred)' : ''}`).join(', ')}\n`)
     const harness = new Harness()
     await step('run', async () => {
@@ -82,6 +90,8 @@ if (preHealth.ok && (await step('reset', () => control.reset()))) {
           model,
           messages: [{ role: 'user', content: PROMPT }],
           tools,
+          // the world's date, not the machine's
+          now,
           // the remote model summarises at the student's window (harness ADR 2026-12-05)
           ...(remote &&
             rounds && {
@@ -113,7 +123,7 @@ if (preHealth.ok && (await step('reset', () => control.reset()))) {
 
 const report = bridge.report()
 const modelReport = rounds?.report()
-const result = label({ preHealth, postHealth, bridge: report, model: modelReport, errors, verdict })
+const result = label({ preHealth, postHealth, bridge: report, model: modelReport, errors, verdict, today: clock?.today })
 
 if (verdict) {
   const { targets, done_now } = verdict.details
@@ -144,6 +154,8 @@ const attempt = {
   // the remote model that answered for `model`, at the window it simulated; null when it ran locally
   remote: remote && { name: remote.name, remoteId: remote.remoteId, ctxSize: remote.ctxSize },
   prompt: PROMPT,
+  // the date the user turn was stamped with: the env's today at a fixed hour, never the machine's clock
+  clock: clock ? { today: clock.today, stampedAt: localIso(clock.at), source: 'GET /meta/today' } : null,
   defer: DEFER,
   // which tool definitions the model saw (docs/04, B3): the full list is in bridge.tools
   toolsHash: report.tools?.hash ?? null,
