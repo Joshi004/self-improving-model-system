@@ -73,6 +73,42 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
 - **You own:** the first verifier. **To do: review and sign off on `tasks/todo/001/verifier.py`.**
 - **Later option:** run the runner inside Docker for remote-teacher batches (Phase 3/4). Not for local GGUF: Docker on macOS has no GPU.
 
+### Phase 1.5: Teacher model through the harness 🟨 built (2026-12-05); harness PR not yet opened
+Moved ahead of Phase 2 (it was most of Phase 4): the local 2B model cannot finish most tasks, so trajectories need a
+stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
+- **Built (SIMS):**
+  - `runner-ts/openai-round.ts`: the harness's `modelRound` port for an OpenAI-compatible model. The harness still runs
+    the loop (tools, approvals, `tool_search`, nudges); only each model round goes to Bitdeer. It sends the harness's
+    structured history (`toolHistory`) and the tools as the harness renders them (`renderedTools`), streams thinking
+    and text back, and reports the round's token counts as its stats. Retries 429/5xx/network twice; any failure to
+    get an answer is an infra reason. The key goes only to `api-inference.bitdeer.ai`.
+  - `config/runner.json` (loaded by `runner-ts/models.ts`): which model runs (`"model": "local"` or a remote entry),
+    and per remote model the provider id, the student it stands in for, the simulated window (`ctxSize`), how to turn
+    thinking off, a per-attempt budget (requests, tokens). `MODEL=<name>` overrides it for one run. See
+    `config/README.md`.
+  - `model.jsonl` per attempt (every request and answer, usage, timing) and a model report in `attempt.json`;
+    `label()` counts model infra reasons (docs/04 R4, remote side).
+  - Experiment 02 runs whichever model `config/runner.json` names.
+- **Built (harness, branch `remote-round-fold`, not pushed):** opt-in `modelRoundSummary`. With it, a remote run
+  folds its own rounds when the last round's token reading passes the student window's trigger (75–95% by window
+  size), and the remote model writes the summary. Same fold code as a local run. ADR
+  `docs/decisions/2026-12-05-the-owner-folds-a-remote-runs-rounds.md`.
+- **Findings:**
+  - A run with a port loads no local model (41 ms spike); `agent.ctxSize` sets the window, so no model lookup either.
+  - Bitdeer reports prompt, output, thinking and cached tokens on every streamed answer. The window reading is
+    prompt + output − thinking: what the next request carries. Never estimated from characters (harness rule).
+  - GLM-5.3 on Bitdeer cannot turn thinking off (every switch tried is ignored or rejected), so the harness's
+    "no thinking" rounds still think; a `predict` cap gets room added for it.
+  - First run (todo/001, GLM-5.3, 32K): solved the task's intent in 4 requests, 15 s, but **FAIL**: it also
+    completed task 8 (due "today"). The harness stamps the user turn with the machine's date (12-05) while the env's
+    `today` is 12-03; the model noticed the mismatch. To decide: freeze the run clock to the env's date.
+  - Live fold check (GLM-5.3 at a 4K window, scratch script): folded at round 5 (3,576 → 2,240 tokens), and the
+    answer needed a fact only the summary still carried: correct.
+- **Done when:** a task runs end to end on GLM-5.3 ✅; a long run summarises at the student window ✅ (scratch);
+  the harness PR is open and SIMS pins it ☐.
+- **You decide:** the exact remote model names (each gets a tool-call and thinking-switch check), windows per
+  student, pushing the branch and opening the PR on tetherto/qvac-harness, the run-clock fix.
+
 ### Phase 2: Trajectories and verifier gates ⬜
 - **Builds:**
   - `runner-ts/` (the harness linked as `@qvac/harness`) and `scripts/setup-harness.sh`.
@@ -92,14 +128,13 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
   - Faster resets (a template database) if needed.
 - **Done when:** 200 attempts complete, pass rates exist per task, and 20 trajectories have been read by hand.
 
-### Phase 4: Teacher through qvac-harness ⬜
+### Phase 4: Teacher shaped for the student ⬜
+The connector and the remote fold moved to Phase 1.5. What is left:
 - **Builds:**
-  - `openai-round.ts` (the `modelRound` callback to Bitdeer).
-  - Student profiles (model name, context window, tokenizer, reasoning cap) with token counts in student tokens.
-  - A spending cap.
-  - Answers to the remote-run questions (model lookup, token counts, tool-result caps).
-- **Done when:** the Phase 3 tasks run with GLM-5.3 through the harness, shaped for the student, and recorded with their profile.
-- **Possibly:** small opt-in harness changes (e.g. folding context on remote calls), as branches and PRs in Tether's repo.
+  - Token counts in the student's tokenizer (today the window is read in the teacher's tokens).
+  - Fuller student profiles (tokenizer, reasoning cap, tool-result caps) beyond the window in `runner-ts/models.ts`.
+  - A spending cap across a batch (Phase 1.5 caps one attempt).
+- **Done when:** the Phase 3 tasks run with the teacher through the harness, shaped for the student, and recorded with their profile.
 - **You decide:** the spending cap, the student models and windows; you check GLM/Bitdeer terms for training on outputs.
 
 ### Phase 5: More apps and a task factory ⬜
@@ -144,3 +179,4 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
 | 2026-12-03 | First interim version, from the discussions in `notes01.md` and `notes02.md` |
 | 2026-12-03 | Phase 1 built. MCP door via a runner bridge (the harness refuses localhost MCP). Deferred tools vs `defer: false` finding. See `notes03.md` |
 | 2026-12-03 | Shared verifier structure (`src/sims/verify`, seed snapshot at reset, `gates.json` + generic gate test); two new principles. See `notes03.md` §10 |
+| 2026-12-05 | Phase 1.5 added (teacher through the harness, moved ahead of Phase 2) and built: Bitdeer connector, model log, remote fold as an opt-in harness branch. Phase 4 reduced to what is left |

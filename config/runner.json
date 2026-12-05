@@ -1,0 +1,21 @@
+{
+  "model": "glm-5.3-flash",
+  "models": {
+    "local": { "type": "local", "id": "Qwen3.5-2B-Q4_K_M" },
+    "glm-5.3": {
+      "type": "remote",
+      "id": "zai-org/GLM-5.3",
+      "student": "Qwen3.5-2B-Q4_K_M",
+      "ctxSize": 32768,
+      "thinkingRoom": 8192
+    },
+    "glm-5.3-flash": {
+      "type": "remote",
+      "id": "zai-org/GLM-5.3-Flash",
+      "student": "Qwen3.5-2B-Q4_K_M",
+      "ctxSize": 32768,
+      "thinkingRoom": 8192
+    }
+  },
+  "budget": { "requests": 60, "tokens": 1500000 }
+}

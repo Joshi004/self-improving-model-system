@@ -9,7 +9,7 @@ description: How SIMS reaches its language models — Bitdeer GLM-5.3 (OpenAI-co
 
 | | Bitdeer GLM-5.3 | Qwen3.8-27B (GPU gateway) |
 |---|---|---|
-| Client | `sims.models.bitdeer.BitdeerClient` | `sims.models.gateway.GatewayClient` |
+| Client | `sims.models.bitdeer.BitdeerClient` (Python); `runner-ts/openai-round.ts` for harness runs | `sims.models.gateway.GatewayClient` |
 | Protocol | OpenAI chat completions | Queued job: submit → poll → download |
 | Tool calling | Native (`tools`, `tool_calls`, `role: tool`) | None; only `json_schema` |
 | Latency | ~0.3–2 s per turn | Seconds once warm; 3–10 min cold start |
@@ -53,6 +53,10 @@ uv run python -m sims.check --skip-bitdeer
 
 ## Rules for code that calls models
 
-- Go through these clients; don't add a second HTTP path to the same provider.
+- Go through these clients; don't add a second HTTP path to the same provider. Harness runs (TypeScript) use
+  `runner-ts/openai-round.ts`, which keeps the same host guard and retry rules; which model a run uses, and every
+  remote model's settings, are in `config/runner.json` (see `config/README.md`).
+- GLM-5.3 on Bitdeer cannot turn thinking off (every switch tried is ignored or 400s; notes04 §6). Budget
+  output caps with room for thinking.
 - Keep `ChatResponse.raw` — trajectories record the exact response, plus model name, sampling params and latency.
 - Warm Qwen3.8 (`qwen38_warm()`) before a batch; it stops after 20 idle minutes.

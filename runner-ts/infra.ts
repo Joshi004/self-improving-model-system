@@ -2,6 +2,7 @@
 // attempt says nothing about the model: keep it on disk, never use it as data.
 
 import type { BridgeReport } from './bridge.ts'
+import type { ModelReport } from './openai-round.ts'
 import { describeHealth, type Health, type Verdict } from './control.ts'
 
 export type Label = 'PASS' | 'FAIL' | 'INFRA'
@@ -11,6 +12,8 @@ export interface AttemptFacts {
   // absent when the attempt stopped before the model finished
   readonly postHealth?: Health | undefined
   readonly bridge?: BridgeReport | undefined
+  // a remote model's report (docs/04, R4): a request that got no answer is ours, not the model's
+  readonly model?: ModelReport | undefined
   // reset, bridge setup, a crashed run, verify: whatever stopped the attempt
   readonly errors: readonly string[]
   readonly verdict?: Verdict | undefined
@@ -23,7 +26,7 @@ export interface Labelled {
 
 export const EXIT_CODE: Record<Label, number> = { PASS: 0, FAIL: 2, INFRA: 3 }
 
-export function label({ preHealth, postHealth, bridge, errors, verdict }: AttemptFacts): Labelled {
+export function label({ preHealth, postHealth, bridge, model, errors, verdict }: AttemptFacts): Labelled {
   const reasons: string[] = []
   if (!preHealth.ok) {
     reasons.push(`env unhealthy before start: ${describeHealth(preHealth)}`)
@@ -31,6 +34,7 @@ export function label({ preHealth, postHealth, bridge, errors, verdict }: Attemp
 
   reasons.push(...errors)
   reasons.push(...(bridge?.infra.reasons ?? []))
+  reasons.push(...(model?.infra.reasons ?? []))
   if (postHealth && !postHealth.ok) {
     reasons.push(`env unhealthy after the run: ${describeHealth(postHealth)}`)
   }

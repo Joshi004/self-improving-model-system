@@ -1,30 +1,39 @@
-// Experiment 02: a local model solves a task in the Docker to-do app, through its MCP door.
+// Experiment 02: a model solves a task in the Docker to-do app, through its MCP door.
 //
 //   cd SIMS/envs/todo && docker compose up -d --build     (then open http://localhost:3100)
 //   cd SIMS && nvm use && node experiments/02-todo-mcp.ts
 //   DEFER=0 node experiments/02-todo-mcp.ts    (McpPlugin's defer: false: full tool schemas up front)
+//   MODEL=glm-5.3 node experiments/02-todo-mcp.ts   (this run only: another model from config/runner.json)
 //
 // The bridge lives in runner-ts/bridge.ts (why it exists: docs/03, decision of 2026-12-03).
 // Each attempt ends with a label (docs/04, B1), printed, written to runs/<time>_<task>/attempt.json,
 // and returned as the exit code: 0 PASS, 2 FAIL, 3 INFRA (our env failed: not usable as data).
 // Every HTTP exchange with the env's MCP server is logged next to it in wire.jsonl (docs/04, B2).
+// The model comes from config/runner.json ("model": "local" or a remote entry; config/README.md).
+// A remote model answers each round while the harness runs the loop for its student (docs/03,
+// Phase 1.5); every model request is logged in model.jsonl.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { Harness, QWEN_35_2B } from '../vendor/qvac-harness/index.ts'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { Harness } from '../vendor/qvac-harness/index.ts'
 import type { CompletionEvent } from '../vendor/qvac-harness/index.ts'
 import { createBridge } from '../runner-ts/bridge.ts'
+import { readEnvFile } from '../runner-ts/dotenv.ts'
 import { controlClient, type Health, type Verdict } from '../runner-ts/control.ts'
 import { EXIT_CODE, label } from '../runner-ts/infra.ts'
+import { loadRunnerConfig, selectedModel } from '../runner-ts/models.ts'
+import { bitdeerEndpoint, openaiRound } from '../runner-ts/openai-round.ts'
 import { harnessPin } from '../runner-ts/provenance.ts'
 import { jsonlWriter } from '../runner-ts/wire.ts'
 
 const TASK = 'todo/001'
 const PROMPT = 'Mark every overdue task in my Home list as done.'
-const env = readEnv(new URL('../envs/todo/.env', import.meta.url))
+const env = readEnvFile(new URL('../envs/todo/.env', import.meta.url))
 const MCP_URL = `http://localhost:${env.TODO_MCP_PORT}/mcp`
 const CONTROL_URL = `http://localhost:${env.TODO_CONTROL_PORT}`
 const DEFER = process.env.DEFER !== '0'
-const model = QWEN_35_2B
+const choice = selectedModel(loadRunnerConfig(), process.env.MODEL)
+const remote = choice.type === 'remote' ? choice.remote : null
+const model = choice.type === 'remote' ? choice.remote.student : choice.local.id
 
 const started = new Date()
 // the attempt's id is its directory name under runs/
@@ -32,6 +41,7 @@ const attemptId = `${started.toISOString().replace(/[:.]/g, '-')}_${TASK.replace
 const dir = new URL(`../runs/${attemptId}/`, import.meta.url)
 mkdirSync(dir, { recursive: true })
 const wireFile = new URL('wire.jsonl', dir)
+const modelFile = new URL('model.jsonl', dir)
 
 const control = controlClient(CONTROL_URL, env.SIMS_CONTROL_TOKEN)
 const bridge = createBridge({
@@ -41,12 +51,22 @@ const bridge = createBridge({
   defer: DEFER,
   wire: { attempt: attemptId, write: jsonlWriter(wireFile) }
 })
+// the key is read from SIMS's own .env only, and goes nowhere but Bitdeer (model-access skill)
+const rounds =
+  remote &&
+  openaiRound(remote, {
+    endpoint: bitdeerEndpoint(readEnvFile(new URL('../.env', import.meta.url))),
+    log: { attempt: attemptId, write: jsonlWriter(modelFile) }
+  })
 const errors: string[] = []
 let postHealth: Health | undefined
 let verdict: Verdict | undefined
 let toolCalls = 0
 
-console.log(`\n=== ${TASK} (${model}) ===\nuser: ${PROMPT}\n`)
+const shown =
+  (remote ? `${remote.remoteId} as ${model}, ${remote.ctxSize} window` : model) +
+  (choice.source === 'config' ? ', from config/runner.json' : ', MODEL override')
+console.log(`\n=== ${TASK} (${shown}) ===\nuser: ${PROMPT}\n`)
 
 // --- one attempt: health, reset, tools, model, health, verify --------------------------------
 
@@ -62,6 +82,13 @@ if (preHealth.ok && (await step('reset', () => control.reset()))) {
           model,
           messages: [{ role: 'user', content: PROMPT }],
           tools,
+          // the remote model summarises at the student's window (harness ADR 2026-12-05)
+          ...(remote &&
+            rounds && {
+              agent: { ctxSize: remote.ctxSize },
+              modelRound: rounds.port,
+              modelRoundSummary: rounds.summary
+            }),
           // every MCP tool is a write that asks; here the runner allows and records it
           approve: async (call) => {
             console.log(`  [approve] ${call.name} ${JSON.stringify(call.arguments)} -> yes`)
@@ -85,7 +112,8 @@ if (preHealth.ok && (await step('reset', () => control.reset()))) {
 // --- the label ------------------------------------------------------------------------------
 
 const report = bridge.report()
-const result = label({ preHealth, postHealth, bridge: report, errors, verdict })
+const modelReport = rounds?.report()
+const result = label({ preHealth, postHealth, bridge: report, model: modelReport, errors, verdict })
 
 if (verdict) {
   const { targets, done_now } = verdict.details
@@ -101,11 +129,20 @@ console.log(
   `${toolCalls} tool calls (${outcomes.filter((o) => o === 'tool_error').length} tool errors, ` +
     `${outcomes.filter((o) => o === 'infra').length} infra), ${((Date.now() - started.getTime()) / 1000).toFixed(1)} s`
 )
+if (modelReport) {
+  const { requests, usage, budgetHit } = modelReport
+  console.log(`${requests} model requests: ${usage.prompt} prompt + ${usage.completion} output tokens (${usage.reasoning} thinking)`)
+  if (budgetHit) console.log(`  ! ${budgetHit}`)
+}
 
 const attempt = {
   attemptId,
   task: TASK,
   model,
+  // which entry of config/runner.json ran, and whether MODEL chose it for this run
+  modelChoice: { name: choice.name, type: choice.type, source: choice.source },
+  // the remote model that answered for `model`, at the window it simulated; null when it ran locally
+  remote: remote && { name: remote.name, remoteId: remote.remoteId, ctxSize: remote.ctxSize },
   prompt: PROMPT,
   defer: DEFER,
   // which tool definitions the model saw (docs/04, B3): the full list is in bridge.tools
@@ -120,11 +157,15 @@ const attempt = {
   toolCalls,
   // one line per HTTP exchange; an exchange's `seq` in bridge.setup / bridge.calls finds its line
   wire: 'wire.jsonl',
-  bridge: report
+  bridge: report,
+  // one line per model request, in order; requests, token totals and infra reasons in modelReport
+  modelLog: remote ? 'model.jsonl' : null,
+  modelReport: modelReport ?? null
 }
 writeFileSync(new URL('attempt.json', dir), JSON.stringify(attempt, null, 2) + '\n')
 console.log(`written: ${new URL('attempt.json', dir).pathname}`)
 console.log(`         ${wireFile.pathname}`)
+if (remote) console.log(`         ${modelFile.pathname}`)
 process.exit(EXIT_CODE[result.label])
 
 // --- helpers -------------------------------------------------------------------------------
@@ -137,14 +178,6 @@ async function step<T>(name: string, run: () => Promise<T>): Promise<T | undefin
     errors.push(`${name} failed: ${err instanceof Error ? err.message : String(err)}`)
     return undefined
   }
-}
-
-function readEnv(file: URL): Record<string, string> {
-  const pairs = readFileSync(file, 'utf8')
-    .split('\n')
-    .filter((line) => /^[A-Z_]+=/.test(line))
-    .map((line) => line.split(/=(.*)/s).slice(0, 2) as [string, string])
-  return Object.fromEntries(pairs)
 }
 
 function show(event: CompletionEvent): void {
