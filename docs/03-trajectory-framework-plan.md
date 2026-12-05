@@ -101,13 +101,14 @@ stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
     "no thinking" rounds still think; a `predict` cap gets room added for it.
   - First run (todo/001, GLM-5.3, 32K): solved the task's intent in 4 requests, 15 s, but **FAIL**: it also
     completed task 8 (due "today"). The harness stamps the user turn with the machine's date (12-05) while the env's
-    `today` is 12-03; the model noticed the mismatch. To decide: freeze the run clock to the env's date.
+    `today` is 12-03; the model noticed the mismatch. Fixed 2026-12-06: the run clock is frozen at the env's date
+    (docs/04 R5); rerun PASS on GLM-5.3 and on local Qwen.
   - Live fold check (GLM-5.3 at a 4K window, scratch script): folded at round 5 (3,576 → 2,240 tokens), and the
     answer needed a fact only the summary still carried: correct.
 - **Done when:** a task runs end to end on GLM-5.3 ✅; a long run summarises at the student window ✅ (scratch);
   the harness PR is open and SIMS pins it ☐.
 - **You decide:** the exact remote model names (each gets a tool-call and thinking-switch check), windows per
-  student, pushing the branch and opening the PR on tetherto/qvac-harness, the run-clock fix.
+  student, pushing the branch and opening the PR on tetherto/qvac-harness.
 
 ### Phase 2: Trajectories and verifier gates ⬜
 - **Builds:**
