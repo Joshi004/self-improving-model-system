@@ -129,8 +129,39 @@
     }
   },
   {
+    "name": "get_task",
+    "description": "Show one task with its full notes. list_tasks shows only the start of each note.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "description": "The id of the task, from list_tasks",
+          "title": "Task Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "get_taskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "get_taskOutput",
+      "type": "object"
+    }
+  },
+  {
     "name": "list_tasks",
-    "description": "List tasks, optionally filtered. Returns today's date and, for each task, its id, list,\n    title, due date (YYYY-MM-DD, or null if it has none), priority and whether it is done.\n    A task is overdue when it is not done and its due date is before today.",
+    "description": "List tasks, optionally filtered. Returns today's date and, for each task, its id, list,\n    title, due date (YYYY-MM-DD, or null if it has none), priority, whether it is done, and the\n    start of its notes (a long note ends in \"…\": read it whole with get_task).\n    A task is overdue when it is not done and its due date is before today.",
     "inputSchema": {
       "type": "object",
       "properties": {

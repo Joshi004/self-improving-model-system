@@ -85,7 +85,26 @@ Seen in a spike with a stub port:
   machine's date (12-05); the model saw both dates.
 - Fixed 2026-12-06 (docs/04 R5): the runner reads the env's date (`GET /meta/today`) and freezes the harness
   clock (`now`) at it, 10:00 local. The model now sees "Thursday 2026-12-03" in the stamp and in the tools. Rerun:
-  GLM-5.3 PASS (4 requests, 6.7K prompt + 0.8K output tokens, 6.5 s), local Qwen PASS, task 8 left open in both.
+  GLM-5.3 PASS (4 requests, 6.7K prompt + 0.8K output tokens, 6.5 s), GLM-5.3-Flash PASS (the config's default
+  at the time; first reported here as local Qwen by mistake), task 8 left open in both.
 - Fold, live (scratch script, GLM-5.3 at 4K): five long pages read one per round; the request reached
   3,576 tokens (trigger 3,072), one summary was asked, the next request fell to 2,240 tokens, and the
   answer needed a code from page 1, which only the summary still held: correct.
+
+## 8. todo/002: the first real run that summarised (2026-12-06)
+
+todo/002 (30 Work tasks, ~25.6K GLM tokens of notes) on GLM-5.3 at a 16K student window
+(`runs/2026-12-05T22-43-02-179Z_todo-002`): 13 requests, 42 tool calls, 2 summaries, 5 min, 122K prompt + 94K
+output tokens (91K of it thinking). **FAIL: no change made at all.**
+
+- **Summaries work on real work.** The second summary kept almost the whole answer key: every delete, move,
+  date and the two cross-references, and named what it had not read in full (109's and 118's endings). After
+  it, the model re-read exactly those two tasks.
+- **Parallel reads overflow the window.** GLM fetched all 30 notes in one round; the harness cut the results
+  to fit (the summary says "53–70% truncated"), so it re-fetched some one by one.
+- **The run hit the harness's tool-round limit.** `MAX_TOOL_ROUNDS = 10` (harness default, option
+  `maxToolRounds`). GLM used all 10 rounds reading and re-reading, then got the wrap-up turn ("no tool can be
+  called") and answered with a plan it never carried out. The plan was nearly right; it still left out 102's
+  move and the five completions.
+- So a 30-task note-reading job does not fit in 10 rounds the way this model works. Open question for the
+  owner: run long tasks with a higher `maxToolRounds`, or keep the deployment default and size tasks to it.

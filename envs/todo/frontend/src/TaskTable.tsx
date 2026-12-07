@@ -70,7 +70,7 @@ function Row({ task, today, lit, onEdit }: { task: Task; today: string; lit: boo
       </td>
       <td className="py-2">
         <span className={task.done ? 'text-gray-400 line-through' : 'text-gray-900'}>{task.title}</span>
-        {task.notes && <span className="block text-xs text-gray-500">{task.notes}</span>}
+        {task.notes && <span className="line-clamp-2 text-xs text-gray-500" title={task.notes}>{task.notes}</span>}
       </td>
       <td className="py-2 text-gray-700">{task.list}</td>
       <td className="py-2 whitespace-nowrap">

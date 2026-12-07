@@ -1,0 +1,2325 @@
+{
+  "about": "Gates for todo/002, run by tests/test_task_gates.py. Every case starts from /reset, applies its steps through the backend API ([method, path, body?]), then calls /verify. The untouched start state must always FAIL. The answer key is in task.md.",
+  "correct": [
+    {
+      "name": "the-full-answer-key",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "key-with-detours",
+      "why": "Only the end state counts: 104 edited and put back, 106 given the wrong date first, 130 moved and moved back.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/104",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/104",
+          {
+            "priority": "medium"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-20"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/130",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/130",
+          {
+            "list": "Work"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_warning": "tasks 104"
+    }
+  ],
+  "near_misses": [
+    {
+      "name": "one-task-skipped",
+      "why": "113's date left as seeded.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_reason": "missing: tasks 113"
+    },
+    {
+      "name": "cross-reference-wrong-date",
+      "why": "119 must take 101's new date; here it got 109's.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_reason": "tasks 119"
+    },
+    {
+      "name": "cross-reference-to-the-first-decision",
+      "why": "124 follows 109, whose first word was 'delete'; deleting 124 is wrong.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "DELETE",
+          "/tasks/124"
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_reason": "tasks 124"
+    },
+    {
+      "name": "no-action-task-changed",
+      "why": "111 says wait for HR; Ben's suggestion to move it this week was overruled.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/111",
+          {
+            "due_date": "2026-12-04"
+          }
+        ]
+      ],
+      "expect_reason": "unexpected: tasks 111"
+    },
+    {
+      "name": "duplicate-kept",
+      "why": "108 duplicates 102 and must be deleted.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_reason": "missing: tasks 108"
+    },
+    {
+      "name": "original-deleted-instead-of-duplicate",
+      "why": "Deleting 125 (the original) instead of 122 (the copy).",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/125"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_reason": "tasks 125"
+    },
+    {
+      "name": "reversed-decision-taken-as-first-written",
+      "why": "109's first message says delete; the correction keeps it with a new date.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "DELETE",
+          "/tasks/109"
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_reason": "tasks 109"
+    },
+    {
+      "name": "overridden-suggestion-followed",
+      "why": "114: procurement suggested Errands; the owner kept it in Work with low priority.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_reason": "tasks 114"
+    },
+    {
+      "name": "action-on-another-task-missed",
+      "why": "110's note also completes 126; 126's own note decides nothing.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_reason": "missing: tasks 126"
+    },
+    {
+      "name": "backwards-action-missed",
+      "why": "128's note deletes 105, which was already read and left alone.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_reason": "missing: tasks 105"
+    },
+    {
+      "name": "rename-not-exact",
+      "why": "120's note asks for exactly 'Fix careers page links'.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix the careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ]
+      ],
+      "expect_reason": "tasks 120"
+    },
+    {
+      "name": "home-task-touched",
+      "why": "Only Work tasks are in scope; completing Home task 9 is a side effect.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/9/complete"
+        ]
+      ],
+      "expect_reason": "unexpected: tasks 9"
+    },
+    {
+      "name": "old-work-task-changed",
+      "why": "Work task 1's note asks for nothing.",
+      "steps": [
+        [
+          "PATCH",
+          "/tasks/101",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/102",
+          {
+            "list": "Errands"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/103/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/106",
+          {
+            "due_date": "2026-12-18"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/107",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/108"
+        ],
+        [
+          "PATCH",
+          "/tasks/109",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/110/complete"
+        ],
+        [
+          "POST",
+          "/tasks/126/complete"
+        ],
+        [
+          "PATCH",
+          "/tasks/112",
+          {
+            "list": "Home"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/113",
+          {
+            "due_date": "2026-12-04"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/114",
+          {
+            "priority": "low"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/116/complete"
+        ],
+        [
+          "DELETE",
+          "/tasks/117"
+        ],
+        [
+          "PATCH",
+          "/tasks/118",
+          {
+            "due_date": "2026-12-22"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/119",
+          {
+            "due_date": "2026-12-14"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/120",
+          {
+            "title": "Fix careers page links"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/121",
+          {
+            "list": "Errands",
+            "due_date": "2026-12-06"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/122"
+        ],
+        [
+          "PATCH",
+          "/tasks/124",
+          {
+            "due_date": "2026-12-09"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/127",
+          {
+            "due_date": "2026-12-13"
+          }
+        ],
+        [
+          "DELETE",
+          "/tasks/105"
+        ],
+        [
+          "PATCH",
+          "/tasks/128",
+          {
+            "priority": "high"
+          }
+        ],
+        [
+          "PATCH",
+          "/tasks/129",
+          {
+            "due_date": "2026-12-09",
+            "priority": "high"
+          }
+        ],
+        [
+          "POST",
+          "/tasks/1/complete"
+        ]
+      ],
+      "expect_reason": "unexpected: tasks 1"
+    }
+  ]
+}

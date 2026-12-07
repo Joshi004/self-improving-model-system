@@ -9,6 +9,13 @@
       "ctxSize": 32768,
       "thinkingRoom": 8192
     },
+    "glm-5.3-16k": {
+      "type": "remote",
+      "id": "zai-org/GLM-5.3",
+      "student": "Qwen3.5-2B-Q4_K_M",
+      "ctxSize": 16384,
+      "thinkingRoom": 8192
+    },
     "glm-5.3-flash": {
       "type": "remote",
       "id": "zai-org/GLM-5.3-Flash",
@@ -17,5 +24,5 @@
       "thinkingRoom": 8192
     }
   },
-  "budget": { "requests": 60, "tokens": 1500000 }
+  "budget": { "requests": 150, "tokens": 4000000 }
 }

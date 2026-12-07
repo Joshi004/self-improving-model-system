@@ -722,7 +722,7 @@ GLM-5.3 saw both dates, took the machine's, and also completed a task due on the
   tools' `today`) and passes the harness a clock frozen at that date, 10:00 local (`now`, a harness option made for
   this; `runner-ts/clock.ts`). `attempt.json` records it under `clock`. If the verdict's `today` differs from the
   stamped date, `label()` gives INFRA (`clock: run stamped <a>, verifier used <b>`).
-- **Result:** todo/001 passes on GLM-5.3 and on local Qwen (2026-12-06), task 8 left open.
+- **Result:** todo/001 passes on GLM-5.3 and GLM-5.3-Flash (2026-12-06), task 8 left open.
 - **Left:** the stamp's UTC offset is the machine's; the same everywhere once runs move to other hosts (Phase 3).
 
 ## Checked and fine (no action)

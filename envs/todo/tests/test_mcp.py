@@ -11,7 +11,7 @@ import httpx
 from conftest import MCP_URL
 from mcp import Client
 
-TOOLS = {"list_tasks", "create_task", "update_task", "complete_task", "delete_task"}
+TOOLS = {"list_tasks", "get_task", "create_task", "update_task", "complete_task", "delete_task"}
 SNAPSHOT = Path(__file__).with_name("tools_list.snapshot.json")
 
 
@@ -30,7 +30,7 @@ async def _call(name: str, args: dict):
         return result.is_error, result.content[0].text
 
 
-def test_lists_five_documented_tools(api):
+def test_lists_six_documented_tools(api):
     tools = {t.name: t for t in _run(_list_tools())}
     assert set(tools) == TOOLS
     for tool in tools.values():
@@ -62,6 +62,24 @@ def test_errors_help_the_model_recover(api):
     assert error and "Work, Home, Errands" in text
     error, text = _run(_call("update_task", {"task_id": 1}))
     assert error and "at least one field" in text
+
+
+def test_long_notes_are_previewed_and_read_whole_with_get_task(api):
+    full = api.get("/tasks/101").json()["notes"]
+    assert len(full) > 1000
+    error, text = _run(_call("list_tasks", {"list": "Work"}))
+    assert not error
+    listed = {t["id"]: t for t in json.loads(text)["tasks"]}
+    assert len(listed[101]["notes"]) <= 80 and listed[101]["notes"].endswith("…")
+    assert listed[1]["notes"] == "Numbers are in the shared sheet.", "a short note is shown whole"
+
+    error, text = _run(_call("get_task", {"task_id": 101}))
+    assert not error and json.loads(text)["notes"] == full
+    error, text = _run(_call("complete_task", {"task_id": 101}))
+    assert not error and json.loads(text)["notes"].endswith("…"), "writes do not echo long notes"
+
+    error, text = _run(_call("get_task", {"task_id": 999}))
+    assert error and "no task with id 999" in text and "list_tasks" in text
 
 
 def test_update_can_clear_the_due_date(api):

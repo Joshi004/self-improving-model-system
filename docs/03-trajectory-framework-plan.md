@@ -54,7 +54,7 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
 ### Phase 1: First environment, the to-do app as the template 🟨 built (2026-12-03); waiting for your sign-off
 - **Built:**
   - `envs/todo/` on the fixed stack: Postgres + FastAPI (with an activity log) + a React UI that refreshes live, in Compose.
-  - The MCP server (5 tools, calling the backend).
+  - The MCP server (5 tools, calling the backend; a sixth, `get_task`, came with todo/002).
   - The control API (reset / verify / health, with a token).
   - `tasks/todo/001` and its verifier.
   - Experiment 02.
@@ -102,7 +102,7 @@ stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
   - First run (todo/001, GLM-5.3, 32K): solved the task's intent in 4 requests, 15 s, but **FAIL**: it also
     completed task 8 (due "today"). The harness stamps the user turn with the machine's date (12-05) while the env's
     `today` is 12-03; the model noticed the mismatch. Fixed 2026-12-06: the run clock is frozen at the env's date
-    (docs/04 R5); rerun PASS on GLM-5.3 and on local Qwen.
+    (docs/04 R5); rerun PASS on GLM-5.3 and GLM-5.3-Flash.
   - Live fold check (GLM-5.3 at a 4K window, scratch script): folded at round 5 (3,576 → 2,240 tokens), and the
     answer needed a fact only the summary still carried: correct.
 - **Done when:** a task runs end to end on GLM-5.3 ✅; a long run summarises at the student window ✅ (scratch);
@@ -183,5 +183,6 @@ The connector and the remote fold moved to Phase 1.5. What is left:
 | 2026-12-03 | First interim version, from the discussions in `notes01.md` and `notes02.md` |
 | 2026-12-03 | Phase 1 built. MCP door via a runner bridge (the harness refuses localhost MCP). Deferred tools vs `defer: false` finding. See `notes03.md` |
 | 2026-12-03 | Shared verifier structure (`src/sims/verify`, seed snapshot at reset, `gates.json` + generic gate test); two new principles. See `notes03.md` §10 |
+| 2026-12-06 | todo/002 added: a long task (30 Work tasks with long notes) sized past a 32K window, so a run must summarise. New MCP tool `get_task`; note previews in `list_tasks`; `glm-5.3-16k` entry; budget 150 requests / 4M tokens |
 | 2026-12-06 | One clock per attempt: the harness is stamped with the env's `today`, not the machine's (docs/04 R5). Phase 3 gains the optional relative-dates item |
 | 2026-12-05 | Phase 1.5 added (teacher through the harness, moved ahead of Phase 2) and built: Bitdeer connector, model log, remote fold as an opt-in harness branch. Phase 4 reduced to what is left |

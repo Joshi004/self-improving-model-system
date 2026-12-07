@@ -4,6 +4,7 @@
 //   cd SIMS && nvm use && node experiments/02-todo-mcp.ts
 //   DEFER=0 node experiments/02-todo-mcp.ts    (McpPlugin's defer: false: full tool schemas up front)
 //   MODEL=glm-5.3 node experiments/02-todo-mcp.ts   (this run only: another model from config/runner.json)
+//   TASK=todo/002 node experiments/02-todo-mcp.ts     (another task; its prompt is tasks/<task>/prompt.txt)
 //
 // The bridge lives in runner-ts/bridge.ts (why it exists: docs/03, decision of 2026-12-03).
 // Each attempt ends with a label (docs/04, B1), printed, written to runs/<time>_<task>/attempt.json,
@@ -15,7 +16,7 @@
 // The harness clock is frozen at the env's "today" (runner-ts/clock.ts), so the date the model is
 // shown, the tools' date and the verifier's date are one, whatever day the test runs.
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { Harness } from '../vendor/qvac-harness/index.ts'
 import type { CompletionEvent } from '../vendor/qvac-harness/index.ts'
 import { createBridge } from '../runner-ts/bridge.ts'
@@ -28,8 +29,8 @@ import { bitdeerEndpoint, openaiRound } from '../runner-ts/openai-round.ts'
 import { harnessPin } from '../runner-ts/provenance.ts'
 import { jsonlWriter } from '../runner-ts/wire.ts'
 
-const TASK = 'todo/001'
-const PROMPT = 'Mark every overdue task in my Home list as done.'
+const TASK = process.env.TASK?.trim() || 'todo/001'
+const PROMPT = readFileSync(new URL(`../tasks/${TASK}/prompt.txt`, import.meta.url), 'utf8').trim()
 const env = readEnvFile(new URL('../envs/todo/.env', import.meta.url))
 const MCP_URL = `http://localhost:${env.TODO_MCP_PORT}/mcp`
 const CONTROL_URL = `http://localhost:${env.TODO_CONTROL_PORT}`
@@ -51,7 +52,7 @@ const control = controlClient(CONTROL_URL, env.SIMS_CONTROL_TOKEN)
 const bridge = createBridge({
   name: 'todo',
   url: MCP_URL,
-  expectedTools: 5,
+  expectedTools: 6,
   defer: DEFER,
   wire: { attempt: attemptId, write: jsonlWriter(wireFile) }
 })
@@ -66,6 +67,8 @@ const errors: string[] = []
 let postHealth: Health | undefined
 let verdict: Verdict | undefined
 let clock: FrozenClock | undefined
+// each summary the remote model wrote when the run reached the student window (notes04 §3)
+const folds: { round: number; summary: string }[] = []
 let toolCalls = 0
 
 const shown =
@@ -97,7 +100,14 @@ if (preHealth.ok && (await step('reset', () => control.reset()))) {
             rounds && {
               agent: { ctxSize: remote.ctxSize },
               modelRound: rounds.port,
-              modelRoundSummary: rounds.summary
+              modelRoundSummary: async (prompt, signal) => {
+                const summary = await rounds.summary(prompt, signal)
+                if (summary) {
+                  folds.push({ round: rounds.report().requests, summary })
+                  console.log(`\n\x1b[2m  [summary ${folds.length}, after request ${rounds.report().requests}]\n${summary}\x1b[0m\n`)
+                }
+                return summary
+              }
             }),
           // every MCP tool is a write that asks; here the runner allows and records it
           approve: async (call) => {
@@ -126,8 +136,9 @@ const modelReport = rounds?.report()
 const result = label({ preHealth, postHealth, bridge: report, model: modelReport, errors, verdict, today: clock?.today })
 
 if (verdict) {
-  const { targets, done_now } = verdict.details
-  console.log(`\n\nverifier: ${verdict.passed ? 'PASS' : 'FAIL'}  targets ${JSON.stringify(targets)}, done now ${JSON.stringify(done_now)}`)
+  // each task's verifier chooses its details (todo/001: targets, done_now; todo/002: wrong_by_trap)
+  const { today: _today, expected: _expected, changes: _changes, ...shown } = verdict.details
+  console.log(`\n\nverifier: ${verdict.passed ? 'PASS' : 'FAIL'}  ${JSON.stringify(shown)}`)
   for (const reason of verdict.reasons) console.log(`  - ${reason}`)
   for (const warning of verdict.warnings) console.log(`  ! warning: ${warning}`)
 }
@@ -143,6 +154,7 @@ if (modelReport) {
   const { requests, usage, budgetHit } = modelReport
   console.log(`${requests} model requests: ${usage.prompt} prompt + ${usage.completion} output tokens (${usage.reasoning} thinking)`)
   if (budgetHit) console.log(`  ! ${budgetHit}`)
+  console.log(`${folds.length} summaries (window ${modelReport.ctxSize})`)
 }
 
 const attempt = {
@@ -172,7 +184,9 @@ const attempt = {
   bridge: report,
   // one line per model request, in order; requests, token totals and infra reasons in modelReport
   modelLog: remote ? 'model.jsonl' : null,
-  modelReport: modelReport ?? null
+  modelReport: modelReport ?? null,
+  // remote runs only: the harness emits no event for a round summary, so the runner records them here
+  folds: remote ? folds : null
 }
 writeFileSync(new URL('attempt.json', dir), JSON.stringify(attempt, null, 2) + '\n')
 console.log(`written: ${new URL('attempt.json', dir).pathname}`)
