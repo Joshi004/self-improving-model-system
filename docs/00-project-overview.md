@@ -1,0 +1,314 @@
+# 00 — SIMS project overview: what we are building and where we are
+
+**As of:** 2026-12-09. A plain-language map of the whole project. Read this first. The other documents have the
+detail; section 12 says which one to open for what.
+
+---
+
+## 1. The goal in one paragraph
+
+Tether's QVAC app runs AI models through **qvac-harness**, its agent runtime. The models it runs on a phone or
+laptop are small (for example Qwen3.5-2B), and small models are bad at multi-step tool work. SIMS is the system that
+makes them better. A strong model (the **teacher**, GLM-5.3) does realistic tasks inside qvac-harness. Every attempt
+is recorded, and a strict checker decides which attempts were really correct. The correct recordings become training
+data for the small model (the **student**). Later, the student generates its own data and improves in rounds. That
+last step is the "self-improvement" from the paper the project started from (Yang et al. 2026, the PDF in this
+folder).
+
+What we have today is the first slice: one app, one task, a teacher and a student that can both be run on them, and
+a checker we trust. Training has not started.
+
+---
+
+## 2. Words used everywhere
+
+| Word | Meaning in this project |
+|---|---|
+| **Environment** (env) | An app the agent works in, running in Docker. Today there is one: the to-do app (`envs/todo/`). |
+| **World state** | The app's database. The only thing that counts as "what the agent did". |
+| **Task** | One job for the agent in one environment: a prompt plus a checker. Lives in `tasks/<env>/<id>/`. |
+| **Verifier** | The task's checker (`verifier.py`). It reads the database after the run and says PASS or FAIL. It never looks at what the model *said*. |
+| **Gates** | Tests for the verifier itself (`gates.json`). They prove the verifier fails on the start state, passes on correct end states, and fails on near misses. |
+| **Harness** | qvac-harness (`vendor/qvac-harness`). It runs the agent loop: sends the conversation to the model, runs the tools the model picks, sends the results back, and repeats. |
+| **Runner** | Our TypeScript code (`runner-ts/`) that sets the harness up, connects it to the environment and the model, and records everything. |
+| **Experiment** | A runnable script that does one full attempt (`experiments/02-todo-mcp.ts`). Today it is the runner's entry point. |
+| **Attempt** | One run of one task by one model, from reset to verdict. It produces one folder in `runs/`. |
+| **Trajectory** | The full record of an attempt: every model request and answer, every tool call and result, the verdict. This is the future training data. |
+| **Teacher / student** | Teacher: the strong remote model that does the tasks (GLM-5.3 on Bitdeer). Student: the small model we want to train (Qwen3.5-2B). |
+| **Window** (context size) | How many tokens the student can hold at once. The teacher's runs are limited to the student's window, so the recordings look like what the student will face. |
+| **Fold / summary** | When the conversation gets close to the window, the harness replaces the older part with a short summary written by the model. |
+| **Label** | The outcome of an attempt: **PASS**, **FAIL** (the model got it wrong), or **INFRA** (our setup broke; the attempt is thrown away, never used as data). |
+
+---
+
+## 3. The pieces and how they connect
+
+```
+                     Your Mac
+ ┌──────────────────────────────────────────────────────────────────────────┐
+ │                                                                          │
+ │   experiments/02-todo-mcp.ts   (one attempt, start to finish)            │
+ │        │                                                                 │
+ │        ├── runner-ts/ ── qvac-harness (the agent loop)                   │
+ │        │                     │                    │                      │
+ │        │                     │ model rounds       │ tool calls           │
+ │        │                     ▼                    ▼                      │
+ │        │       local Qwen3.5-2B       bridge (runner-ts/bridge.ts)       │
+ │        │       or GLM-5.3 on Bitdeer         │                           │
+ │        │       (runner-ts/openai-round.ts)   │ MCP over HTTP             │
+ │        │                                     ▼                           │
+ │        │      ┌──── Docker: envs/todo (one Compose project) ─────────┐   │
+ │        │      │  mcp       :8100  agent's door (5 tools)             │   │
+ │        │      │  backend   :8180  REST API, the only writer of the DB│   │
+ │        │      │  db               Postgres: the world state          │   │
+ │        │      │  frontend  :3100  web page you watch live            │   │
+ │        └─────►│  control   :9100  hidden door: health, reset, verify │   │
+ │   reset/verify│                   (token; the agent can't reach it)  │   │
+ │               └──────────────────────────────────────────────────────┘   │
+ │                                                                          │
+ │   runs/<time>_<task>/   attempt.json · model.jsonl · wire.jsonl          │
+ └──────────────────────────────────────────────────────────────────────────┘
+```
+
+Three rules shape this layout:
+
+1. **The agent and the environment are separate.** The harness and the model run outside Docker. The agent can only
+   use the MCP tools. Reset and verify go through a different, token-protected door that the agent never sees.
+2. **The verifier checks the database, not the model's words.** A model that says "done" but didn't change the
+   right rows fails.
+3. **Everything happens inside qvac-harness**, at a pinned version, with the student's window. That way the
+   recordings match what the student will meet when it is deployed.
+
+### Why there is a "bridge"
+
+qvac-harness has its own MCP plugin, but it deliberately refuses to connect to servers on `localhost` or private
+networks (a security rule for users' devices). Our environment runs on `localhost`. So the runner builds the MCP
+tools with the plugin's own code, which gives the same names and descriptions the model would see in deployment,
+and replaces only the network part with a fetch that can reach exactly one URL: the environment's MCP server. That
+is the bridge. Its problems and fixes are tracked in `docs/04-bridge-hardening.md`.
+
+---
+
+## 4. One attempt, step by step
+
+This is what `experiments/02-todo-mcp.ts` does when you run it:
+
+1. **Pick the model.** The task (todo/001) and its prompt are written into the script for now. `MODEL` (default:
+   the `"model"` in `config/runner.json`) chooses the model.
+2. **Health check.** Asks the control door whether the environment is up. If not, the attempt is labelled INFRA.
+3. **Reset.** The control door wipes the database, loads `envs/todo/db/seed.sql`, and saves a copy of the seeded
+   state. The verifier later compares against that copy.
+4. **Read the world's date.** The app's "today" is fixed at 2026-12-03 (`SIMS_TODAY`). The runner reads it and
+   freezes the harness clock at that date. The model sees "Thursday 2026-12-03" whatever day you actually run it.
+5. **Connect the tools.** The bridge lists the MCP server's tools (5 expected) and gives them to the harness.
+6. **Run.** The harness sends the prompt to the model, runs the tools it calls, and loops. On the way:
+   - if a remote model is used, each model round goes to Bitdeer while the harness still runs the loop;
+   - if the conversation fills the student's window, the harness asks the model for a summary and continues with it;
+   - after 10 tool rounds (the harness default) the model gets one last turn with no tools and must answer.
+7. **Health check again**, then **verify.** The control door loads `tasks/<task>/verifier.py` and runs it against
+   the real database.
+8. **Label and save.** PASS / FAIL / INFRA, with reasons, written to `runs/<time>_<task>/`. The exit code is
+   0 / 2 / 3.
+
+---
+
+## 5. Experiment vs task: how they relate
+
+- A **task** is data: *what* to do and *how to judge it*. A task folder holds:
+  - `task.md`: for people. The prompt, the intent, the traps, the answer key.
+  - `verifier.py`: the expected end state.
+  - `gates.json`: tests that prove the verifier is right.
+- An **experiment** is code: *how* to run an attempt. Experiment 02 runs todo/001 with any model
+  (`MODEL=glm-5.3`).
+- They connect in two places only: the experiment carries the task's prompt (for now a line in the script), and at
+  the end asks the control door to run the task's `verifier.py`.
+
+`experiments/01-hello-harness.ts` was the very first test (a local model calling one tool inside the harness). In
+Phase 2 the experiment script turns into a proper runner command that can run any task, and the task folder gains
+a `task.yaml` holding the prompt.
+
+---
+
+## 6. How a verifier works
+
+A verifier lists only the changes the task should cause. Shared code (`src/sims/verify/`) does the rest: it compares
+**every table and every column** with the seeded copy, so any change the verifier didn't list is a failure.
+
+```python
+Change("tasks", 5, done=True)                         # this row must end with this value
+Deleted("tasks", 108)                               # this row must be gone
+# anything else that differs from the seed → FAIL ("unexpected")
+# a listed change that didn't happen       → FAIL ("missing")
+```
+
+Only the end state counts: if the agent changes something and changes it back, that is a warning, not a failure.
+
+**Gates** check the verifier before any model run. `uv run pytest tests/test_task_gates.py` replays each case in
+`gates.json` against the real app. The correct end states must PASS; each near miss must FAIL with the expected
+reason. This idea comes from H Company's task factory: it is the main defence against a model being rewarded for
+the wrong thing.
+
+You own the verifiers (`docs/02`): Claude drafts them, you review and sign off.
+
+---
+
+## 7. The to-do environment
+
+`envs/todo/`: lists (Work, Home, Errands) and tasks (title, notes, due date, priority, done). Every write is logged in
+an activity table with who made it.
+
+| Service | Port | Used by |
+|---|---|---|
+| frontend | 3100 | you: a web page that refreshes every second and highlights rows as the agent changes them |
+| backend | 8180 | everything; the only part that writes to the database |
+| mcp | 8100 | the agent: `list_tasks`, `create_task`, `update_task`, `complete_task`, `delete_task` |
+| control | 9100 | the runner only: `health`, `reset`, `verify` (needs the token) |
+| db | none | Postgres 16; seed in `db/seed.sql` |
+
+The seed has 15 tasks across the three lists. `envs/_template/` is the starting point for the next app.
+
+---
+
+## 8. The tasks
+
+### todo/001: "Mark every overdue task in my Home list as done."
+
+Short task. The right answer is to complete tasks 5 and 6 only. Traps: task 8 is due *today* (not overdue), task 7 is
+already done, and tasks 1 and 11 are overdue but in other lists.
+
+Results so far:
+- Local Qwen3.5-2B: 2/3 with all tool schemas shown up front; 0/3 when it must search for tools first (the
+  deployment default).
+- GLM-5.3 and GLM-5.3-Flash: PASS, once the date fix (step 4 above) was in.
+
+### todo/002 (deleted)
+
+A long test task, built to make a remote run summarise during real work: 30 Work tasks with long notes. In two
+GLM-5.3 runs at a 16K window it summarised twice per run, and the summaries kept the facts it needed. Both runs
+failed on the harness's 10-tool-round limit. It was deleted on 2026-12-09 with everything it added; what it showed
+is in `notes/notes04.md` §8.
+
+How summaries show up: the harness sends no event for this kind of summary, so in a run they are visible only in
+`model.jsonl` (the summary requests).
+
+---
+
+## 9. Models
+
+All set in `config/runner.json` (explained in `config/README.md`). Pick one per run with `MODEL=<name>`.
+
+| Name | What it is |
+|---|---|
+| `local` | Qwen3.5-2B running on your Mac inside the harness. This is the student. |
+| `glm-5.3` | Teacher on Bitdeer, limited to a 32K window (the student's). |
+| `glm-5.3-flash` | A smaller, faster GLM; currently the default. |
+
+How a remote model plugs in: the harness has a hook (`modelRound`) for "someone else answers this round". Our
+`runner-ts/openai-round.ts` uses it to send each round to Bitdeer. The harness keeps everything else: tools,
+summaries, nudges, limits. Each run is capped at 60 requests and 1.5M tokens.
+
+Summaries for remote models needed a harness change: until now, only local runs summarised. That change is on the
+harness branch `remote-round-fold`. It is not pushed and has no pull request yet; that waits for your go-ahead.
+
+There is also the self-hosted Qwen3.8 on the GPU cluster (through a tunnel, `localhost:18012`). It has no tool
+calling, so it is not used for tasks yet.
+
+---
+
+## 10. What gets recorded for every attempt
+
+`runs/<time>_<task>/`:
+
+| File | Contents |
+|---|---|
+| `attempt.json` | Summary: task, model, window, date used, label and reasons, the verifier's full result, health before and after, the tool definitions and their hash, the harness version, token use. |
+| `model.jsonl` | Every request sent to the model and every answer, including thinking and token counts. |
+| `wire.jsonl` | Every HTTP call between the bridge and the app's MCP server. |
+
+This is the raw material that Phase 2 turns into a proper trajectory format.
+
+---
+
+## 11. Where we are
+
+The plan has phases (`docs/03-trajectory-framework-plan.md`). Each one is planned in detail only when we start it.
+
+| Phase | What | Status |
+|---|---|---|
+| 0 | Model access, harness installed and pinned, first tool call inside the harness | ✅ done (12-01 to 12-03) |
+| 1 | The to-do environment, todo/001, the shared verifier, the bridge | 🟨 built 12-03; waits for your sign-off on the verifier |
+| 1.5 | The teacher through the harness: Bitdeer connector, model log, remote summaries, date fix | 🟨 built 12-05 to 12-06; harness PR not opened |
+| 2 | Trajectory format and recorder, full task format, `run_task` command | ⬜ next |
+| 3 | Batches: many tasks × many attempts in parallel, one environment each; 15–20 tasks on two apps | ⬜ |
+| 4 | Teacher shaped more exactly like the student (its tokenizer, limits), spending cap per batch | ⬜ |
+| 5 | More apps (CRM, email, calendar, files) and a task factory: a model writes new tasks, the gates filter them | ⬜ |
+| 6 | Environment factory: a model builds a whole new app from a spec | ⬜ |
+| 7 | Distillation: train the student on the recordings, evaluate it inside qvac-harness | ⬜ |
+| 8 | Close the loop: the student makes its own data and improves in rounds | ⬜ |
+
+Bridge and runner problems found along the way are tracked in `docs/04-bridge-hardening.md`. Most are done or
+closed. Still open: R1 (approvals are not recorded), R3 (check that no `exec` tool is offered), and the local-model
+half of R4.
+
+`docs/01-self-improvement-roadmap.md` is the original 9-week math/GRPO training plan. Whether it is replaced, paused
+or run alongside this one is still open.
+
+### Waiting on you
+
+- [ ] Review and sign off: `tasks/todo/001/verifier.py`.
+- [ ] Say when to push the harness branch `remote-round-fold` and open its PR on tetherto/qvac-harness.
+- [ ] Choose the exact student models and their windows.
+- [ ] Say when to commit the current SIMS changes.
+
+### Next for Claude, once you decide
+
+- Zoom into Phase 2 and plan it with you.
+
+---
+
+## 12. Map of the repo and the documents
+
+| Path | What it is |
+|---|---|
+| `docs/00-project-overview.md` | This file. |
+| `docs/01-self-improvement-roadmap.md` | The original 9-week GRPO training plan (status open, see §11). |
+| `docs/02-learning-mode-agreement.md` | How we work: Claude builds and explains; you own verifiers and evaluation. |
+| `docs/03-trajectory-framework-plan.md` | **The current plan**, phase by phase, with a change log. |
+| `docs/04-bridge-hardening.md` | Every known runner/bridge problem, its fix and status. |
+| `notes/notes01.md` | Background: the goal, H Company's task factory, how the harness works, distillation ideas. |
+| `notes/notes02.md` | The harness inside SIMS, the toolchain, environment design, MCP. |
+| `notes/notes03.md` | Phase 1: the to-do app, why the bridge, the verifier structure, first results. |
+| `notes/notes04.md` | Phase 1.5: the teacher, how summaries work, the date fix, what todo/002 showed. |
+| `envs/todo/` | The to-do app (Docker). `envs/_template/` for new apps. |
+| `tasks/todo/001` | The task. |
+| `src/sims/verify/` | Shared verifier code (`world.check`). |
+| `src/sims/check.py`, `src/sims/models/` | Model connection checks (`uv run python -m sims.check`). |
+| `runner-ts/` | The runner: bridge, Bitdeer connector, clock, labels, logs. Tests in `runner-ts/test/`. |
+| `experiments/` | Runnable attempts. `02-todo-mcp.ts` is the one in use. |
+| `config/runner.json` | Which model runs, windows, budget. |
+| `tests/` | Verifier library tests and the gate test for all tasks. |
+| `runs/` | One folder per attempt. |
+| `vendor/qvac-harness` | Tether's harness, pinned. Changes go on branches in tetherto/qvac-harness. |
+
+---
+
+## 13. Running it yourself
+
+From the `SIMS` folder:
+
+```bash
+# 1. start the app (once); watch it at http://localhost:3100
+cd envs/todo && docker compose up -d --build && cd ../..
+
+# 2. one attempt
+nvm use
+MODEL=glm-5.3 node experiments/02-todo-mcp.ts
+
+# 3. checks that need no model
+uv run pytest tests/test_task_gates.py -q     # verifiers against correct and wrong end states
+uv run pytest envs/todo/tests -q              # the app and its tools
+node --test runner-ts/test/*.test.ts          # the runner
+```
+
+Then open the newest folder in `runs/`: `attempt.json` first, then `model.jsonl` to read what the model was sent and
+what it answered.

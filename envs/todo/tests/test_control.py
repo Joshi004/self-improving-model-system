@@ -38,7 +38,7 @@ def test_reset_restores_the_seed(api, control):
     api.post("/tasks", json={"title": "extra", "list": "Work"})
     control.post("/reset").raise_for_status()
     tasks = api.get("/tasks").json()
-    assert len(tasks) == 45
+    assert len(tasks) == 15
     assert [t["id"] for t in tasks if t["done"]] == [3, 7, 13]
     assert api.get("/activity").json() == []
 

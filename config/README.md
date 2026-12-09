@@ -10,7 +10,6 @@ Set `"model"` to one of the names under `"models"`:
 ```json
 "model": "local"      // Qwen on this machine, free
 "model": "glm-5.3"    // GLM-5.3 on Bitdeer, paid per token
-"model": "glm-5.3-16k" // the same model at a 16K student window: summarises sooner, costs less (todo/002)
 ```
 
 For one run only, without editing the file: `MODEL=glm-5.3 node experiments/02-todo-mcp.ts`.
@@ -31,9 +30,6 @@ Each `attempt.json` records which entry ran (`modelChoice`) and whether `MODEL` 
 | `budget` | remote, optional | this model's own budget instead of the top-level one |
 
 GLM-5.3 on Bitdeer has no working `noThinking` (notes04 §6), hence its `thinkingRoom`.
-
-The budget (150 requests, 4M tokens) is sized for todo/002, the longest task: about 70–90 requests, most of them
-repeating the conversation so far (Bitdeer serves the repeated part from its cache).
 
 ## When a remote run summarises
 

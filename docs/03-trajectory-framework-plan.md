@@ -54,7 +54,7 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
 ### Phase 1: First environment, the to-do app as the template 🟨 built (2026-12-03); waiting for your sign-off
 - **Built:**
   - `envs/todo/` on the fixed stack: Postgres + FastAPI (with an activity log) + a React UI that refreshes live, in Compose.
-  - The MCP server (5 tools, calling the backend; a sixth, `get_task`, came with todo/002).
+  - The MCP server (5 tools, calling the backend).
   - The control API (reset / verify / health, with a token).
   - `tasks/todo/001` and its verifier.
   - Experiment 02.
@@ -105,7 +105,11 @@ stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
     (docs/04 R5); rerun PASS on GLM-5.3 and GLM-5.3-Flash.
   - Live fold check (GLM-5.3 at a 4K window, scratch script): folded at round 5 (3,576 → 2,240 tokens), and the
     answer needed a fact only the summary still carried: correct.
-- **Done when:** a task runs end to end on GLM-5.3 ✅; a long run summarises at the student window ✅ (scratch);
+  - On real task work (todo/002, a long test task, GLM-5.3 at 16K, two runs): 2 summaries per run, and the
+    summaries kept the facts the task needed. Both runs FAIL on the harness's 10 tool rounds. todo/002 was deleted
+    on 2026-12-09, with everything it added (notes04 §8).
+- **Done when:** a task runs end to end on GLM-5.3 ✅; a long run summarises at the student window ✅ (todo/002,
+  since deleted);
   the harness PR is open and SIMS pins it ☐.
 - **You decide:** the exact remote model names (each gets a tool-call and thinking-switch check), windows per
   student, pushing the branch and opening the PR on tetherto/qvac-harness.
@@ -183,6 +187,7 @@ The connector and the remote fold moved to Phase 1.5. What is left:
 | 2026-12-03 | First interim version, from the discussions in `notes01.md` and `notes02.md` |
 | 2026-12-03 | Phase 1 built. MCP door via a runner bridge (the harness refuses localhost MCP). Deferred tools vs `defer: false` finding. See `notes03.md` |
 | 2026-12-03 | Shared verifier structure (`src/sims/verify`, seed snapshot at reset, `gates.json` + generic gate test); two new principles. See `notes03.md` §10 |
+| 2026-12-09 | todo/002 deleted, with everything it added (seed rows 101–130, `get_task`, note previews, the UI clamp, `glm-5.3-16k`, the bigger budget, the `TASK` switch and summary recording in experiment 02). It had shown summaries working on real work. Next: Phase 2 |
 | 2026-12-06 | todo/002 added: a long task (30 Work tasks with long notes) sized past a 32K window, so a run must summarise. New MCP tool `get_task`; note previews in `list_tasks`; `glm-5.3-16k` entry; budget 150 requests / 4M tokens |
 | 2026-12-06 | One clock per attempt: the harness is stamped with the env's `today`, not the machine's (docs/04 R5). Phase 3 gains the optional relative-dates item |
 | 2026-12-05 | Phase 1.5 added (teacher through the harness, moved ahead of Phase 2) and built: Bitdeer connector, model log, remote fold as an opt-in harness branch. Phase 4 reduced to what is left |

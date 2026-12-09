@@ -1,4 +1,4 @@
-"""The agent's door to the to-do app: 6 MCP tools that call the backend API.
+"""The agent's door to the to-do app: 5 MCP tools that call the backend API.
 
 Never SQL: the agent obeys the same rules as a person using the UI, and every change it
 makes is logged with actor "agent". The tool descriptions are all the model knows about the
@@ -81,8 +81,6 @@ mcp = MCPServer(
 Priority = Literal["low", "medium", "high"]
 # The fields the agent sees: timestamps are left out to keep results short.
 SHOWN = ("id", "list", "title", "due_date", "priority", "done")
-# Notes can be long (todo/002): every result shows a preview; get_task shows them in full.
-NOTES_PREVIEW = 80
 
 
 def _call(method: str, path: str, **kwargs: Any) -> Any:
@@ -111,15 +109,9 @@ def _call(method: str, path: str, **kwargs: Any) -> Any:
 
 def _brief(task: dict[str, Any]) -> dict[str, Any]:
     shown = {k: task[k] for k in SHOWN}
-    notes = " ".join(task.get("notes", "").split())
-    if notes:
-        cut = len(notes) > NOTES_PREVIEW
-        shown["notes"] = notes[: NOTES_PREVIEW - 1].rstrip() + "…" if cut else notes
+    if task.get("notes"):
+        shown["notes"] = task["notes"]
     return shown
-
-
-def _full(task: dict[str, Any]) -> dict[str, Any]:
-    return {**{k: task[k] for k in SHOWN}, "notes": task.get("notes", "")}
 
 
 def _dump(value: Any) -> str:
@@ -141,8 +133,7 @@ def list_tasks(
     priority: Annotated[Priority | None, Field(description="Only tasks with this priority")] = None,
 ) -> str:
     """List tasks, optionally filtered. Returns today's date and, for each task, its id, list,
-    title, due date (YYYY-MM-DD, or null if it has none), priority, whether it is done, and the
-    start of its notes (a long note ends in "…": read it whole with get_task).
+    title, due date (YYYY-MM-DD, or null if it has none), priority and whether it is done.
     A task is overdue when it is not done and its due date is before today."""
     params = {"list": list, "done": done, "due_before": due_before, "priority": priority}
     params = {
@@ -153,15 +144,6 @@ def list_tasks(
     tasks = _call("GET", "/tasks", params=params)
     today = _call("GET", "/meta/today")["today"]
     return _dump({"today": today, "count": len(tasks), "tasks": [_brief(t) for t in tasks]})
-
-
-@mcp.tool()
-@infra_guarded
-def get_task(
-    task_id: Annotated[int, Field(description="The id of the task, from list_tasks")],
-) -> str:
-    """Show one task with its full notes. list_tasks shows only the start of each note."""
-    return _dump(_full(_call("GET", f"/tasks/{task_id}")))
 
 
 @mcp.tool()

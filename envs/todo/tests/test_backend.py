@@ -5,8 +5,7 @@ from __future__ import annotations
 
 def test_seed_state(api):
     tasks = api.get("/tasks").json()
-    # 1-15: the base seed; 101-130: todo/002's Work tasks
-    assert [t["id"] for t in tasks] == [*range(1, 16), *range(101, 131)]
+    assert len(tasks) == 15
     assert [lst["name"] for lst in api.get("/lists").json()] == ["Work", "Home", "Errands"]
     assert api.get("/meta/today").json() == {"today": "2026-12-03"}
     assert api.get("/activity").json() == []
@@ -18,7 +17,7 @@ def test_filters(api):
     ).json()
     assert [t["id"] for t in home_overdue] == [5, 6]
     high = api.get("/tasks", params={"priority": "high"}).json()
-    assert {t["id"] for t in high if t["id"] < 100} == {1, 5, 7, 12, 14}
+    assert {t["id"] for t in high} == {1, 5, 7, 12, 14}
 
 
 def test_create_update_complete_delete_are_logged(api):
@@ -29,7 +28,7 @@ def test_create_update_complete_delete_are_logged(api):
     )
     assert created.status_code == 201
     task = created.json()
-    assert task["id"] == 131 and task["priority"] == "medium" and not task["done"]
+    assert task["id"] == 16 and task["priority"] == "medium" and not task["done"]
 
     updated = api.patch(f"/tasks/{task['id']}", json={"priority": "high", "due_date": None})
     assert updated.json()["priority"] == "high" and updated.json()["due_date"] is None
