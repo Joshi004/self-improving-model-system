@@ -1,12 +1,15 @@
 # Phase 2.5 implementation: the Foundry UI
 
+**Status: ⏸ deferred (2026-12-09).** We stay with the CLI for now (`foundry run`, `foundry show`). Nothing of
+this phase is built: 2.5.1 was built and then removed the same day. Resume only when the owner says so.
+
 **What this is:** the zoomed-in plan for Phase 2.5 of `docs/03-trajectory-framework-plan.md`, split into sub-phases
 (2.5.1 to 2.5.6) that are built and closed one after another. (Phase 2 also had a sub-phase called "2.5", the
 runner container; the three-part numbers keep this phase's apart.)
 
-**Lifetime:** temporary. When every sub-phase is closed, the lasting facts move into `docs/00-project-overview.md`
-and `docs/03-trajectory-framework-plan.md` (sub-phase 2.5.6), and this file is deleted. Nothing else should link to
-it for the long term.
+**Lifetime:** kept while the phase is deferred. If it is resumed and every sub-phase closes, the lasting facts
+move into `docs/00-project-overview.md` and `docs/03-trajectory-framework-plan.md` (sub-phase 2.5.6) and this file
+is deleted; it is also deleted if the phase is dropped. Nothing else should link to it for the long term.
 
 **Started:** 2026-12-09. Background: until now Foundry works only in a terminal (`foundry run`, `foundry show`).
 Phase 3 needs 200 attempts, pass rates and 20 trajectories read by hand, so the HTML reader carried into Phase 3
@@ -20,6 +23,7 @@ is built first, as its own phase, and grows into a small Foundry UI.
 why, and the check that closes it. Claude closes a sub-phase once its check passes; checks that say "you" need you.
 
 **For Claude:**
+- While the phase is deferred, start no sub-phase unless the owner resumes it.
 - Work on one sub-phase at a time, in order, unless the owner says otherwise. Do not start the next one before the
   current one's check passes and it is closed. Stop for the owner on *Decide first* items and on checks done by hand.
 - Before starting a sub-phase, re-read it here and settle its *Decide first* items with the owner.
@@ -108,6 +112,10 @@ Frontend types are generated from FastAPI's OpenAPI (`openapi-typescript` + `ope
 - an unknown id, or one that escapes `runs/`, gives 404.
 
 **Result:**
+
+**Notes from the first try (built and removed 2026-12-09):** keep the id pattern next to `attempt_id()`; use
+Pydantic response models so the OpenAPI schema is typed (steps told apart by `type`); the list is `{attempts,
+older}` with a `problem` field on rows; a log that cannot be read yet gives 422 until 2.5.3.
 
 ## 2.5.2 Frontend: attempt list and reader ⬜
 
@@ -221,3 +229,4 @@ case for the review, and **you** review 3 attempts in the UI.
 | Date | Change |
 |---|---|
 | 2026-12-09 | First version, from the plan agreed with you: list + reader, live view, runs from the UI, hand reviews; FastAPI + React/Vite; its own phase before Phase 3 |
+| 2026-12-09 | 2.5.1 built, then removed: Phase 2.5 deferred by you, to stay with the CLI. The plan is kept; notes from the first try are under 2.5.1 |
