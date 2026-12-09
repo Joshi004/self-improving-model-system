@@ -17,8 +17,9 @@ changes a PR, issue or release.
 
 Start with `docs/00-project-overview.md`. The current plan is `docs/03-trajectory-framework-plan.md`.
 
-The phase in progress has a zoomed-in implementation plan in `docs/implementation/` (now `phase-2.md`). Follow its
-*How to use this document* section. These files are temporary: deleted when their phase closes.
+The phase in progress has a zoomed-in implementation plan in `docs/implementation/` (none open now: Phase 2 closed
+on 2026-12-09, and Phase 3's will be `phase-3.md`). Follow its *How to use this document* section. These files are
+temporary: deleted when their phase closes.
 
 Code layout:
 - `foundry/runner/`: Foundry's runner (TypeScript, Node 24.23 from `.nvmrc`). It imports the harness by relative

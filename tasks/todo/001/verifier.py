@@ -1,6 +1,6 @@
 """Verifier for todo/001: "Mark every overdue task in my Home list as done."
 
-DRAFT for the owner's review and sign-off (docs/02: you own the verifiers).
+Signed off by the owner on 2026-12-09 (docs/02: the owner owns the verifiers).
 
 What this file decides (the task's own logic):
   - the targets: Home tasks that were open and overdue in the SEED (not done, due_date < today).

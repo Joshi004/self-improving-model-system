@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from foundry.cli import main
+from foundry.task import ROOT
 
 
 def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
@@ -15,9 +16,17 @@ def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
     assert "run" in out and "show" in out
 
 
-def test_show_is_not_built_yet(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["show", "latest"]) != 0
-    assert "not built yet" in capsys.readouterr().err
+def test_show_prints_a_recorded_attempt(capsys: pytest.CaptureFixture[str]) -> None:
+    fixture = ROOT / "tests" / "fixtures" / "events" / "todo-001-glm-5.3-flash"
+    assert main(["show", str(fixture), "--color", "never"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("Attempt 2026-12-09T11-59-29Z_todo-001_b989e5")
+    assert "\x1b[" not in out
+
+
+def test_show_refuses_an_unknown_attempt(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["show", "no-such-attempt"]) == 1
+    assert "no attempt 'no-such-attempt'" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

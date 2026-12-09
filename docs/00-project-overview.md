@@ -30,10 +30,10 @@ a checker we trust. Training has not started.
 | **Verifier** | The task's checker (`verifier.py`). It reads the database after the run and says PASS or FAIL. It never looks at what the model *said*. |
 | **Gates** | Tests for the verifier itself (`gates.json`). They prove the verifier fails on the start state, passes on correct end states, and fails on near misses. |
 | **Harness** | qvac-harness (`vendor/qvac-harness`). It runs the agent loop: sends the conversation to the model, runs the tools the model picks, sends the results back, and repeats. |
-| **Foundry** | The application that runs attempts and records them (`uv run foundry run <task>`). Two parts: **control** (Python, `src/foundry/`), which holds the control token, checks and resets the app, verifies and labels; and the **runner**. Being built in Phase 2 (`docs/implementation/phase-2.md`). |
+| **Foundry** | The application that runs attempts and records them (`uv run foundry run <task>`). Two parts: **control** (Python, `src/foundry/`), which holds the control token, checks and resets the app, verifies and labels; and the **runner**. Built in Phase 2. `uv run foundry show <attempt>` reads an attempt back. |
 | **Runner** | Foundry's TypeScript half (`foundry/runner/run.ts`): reads a `spec.json` from control, sets the harness up, connects it to the environment's MCP door and the model, and records the run. It never holds the control token. |
 | **Attempt** | One run of one task by one model, from reset to verdict. It produces one folder in `runs/`. |
-| **Trajectory** | The full record of an attempt: every model request and answer, every tool call and result, the verdict. This is the future training data. |
+| **Trajectory** | The full record of an attempt: every model request and answer, every tool call and result, the verdict. This is the future training data. It is kept as the attempt's event log (§10) and read with `uv run foundry show`. |
 | **Teacher / student** | Teacher: the strong remote model that does the tasks (GLM-5.3 on Bitdeer). Student: the small model we want to train (Qwen3.5-2B). |
 | **Window** (context size) | How many tokens the student can hold at once. The teacher's runs are limited to the student's window, so the recordings look like what the student will face. |
 | **Fold / summary** | When the conversation gets close to the window, the harness replaces the older part with a short summary written by the model. |
@@ -55,8 +55,8 @@ a checker we trust. Training has not started.
  │  │    │                  qvac-harness (the agent loop)              │    │
  │  │    │                   │ model rounds        │ tool calls        │    │
  │  │    │                   ▼                     ▼                   │    │
- │  │    │       Bitdeer, internet      bridge (foundry/runner/        │    │
- │  │    │       (openai-round.ts)        bridge.ts)                   │    │
+ │  │    │       model proxy ─► Bitdeer bridge (foundry/runner/        │    │
+ │  │    │       (holds the key)          bridge.ts)                   │    │
  │  │    │                                     │ agent network         │    │
  │  │    │   envs/todo (one Compose project)   ▼          networks     │    │
  │  │    │     mcp       :8100  agent's door (5 tools)    app, agent   │    │
@@ -117,9 +117,11 @@ with the control token); steps 5–6 are the runner, in its container, which nev
 5. **Start the runner.** By default in a container (`src/foundry/container.py`): control builds the runner's image
    when its tag is missing (the tag is the harness commit plus a hash of the runner code, so it names what ran), then
    runs `foundry/runner/compose.yaml`'s `runner` service in the env's Compose project, on its agent network, with
-   `runs/<attempt>/` mounted at `/attempt`. Its environment holds only the harness's own `QVAC_*` settings and, for a
-   remote model, the Bitdeer key. With `--host` it runs as `node foundry/runner/run.ts runs/<attempt>/spec.json` on
-   the Mac instead (local models need this: Docker on macOS has no GPU), with `PATH` and `HOME` added. It freezes the
+   `runs/<attempt>/` mounted at `/attempt`. Its environment holds only the harness's own `QVAC_*` settings. For a
+   remote model, control first starts a model proxy (`foundry/runner/model-proxy.ts`, one per attempt, removed
+   after it), which holds the Bitdeer key; the spec's `modelUrl` points the runner at it. With `--host` it runs as `node foundry/runner/run.ts runs/<attempt>/spec.json` on
+   the Mac instead (local models need this: Docker on macOS has no GPU), with `PATH`, `HOME` and, for a remote
+   model, the Bitdeer key. It freezes the
    harness clock at the spec's date (the model sees "Thursday 2026-12-03" whatever day you run it), and the bridge
    lists the MCP server's tools (as many as the task lists).
 6. **Run.** The harness sends the prompt to the model, runs the tools it calls, and loops. On the way:
@@ -209,7 +211,10 @@ already done, and tasks 1 and 11 are overdue but in other lists.
 Results so far:
 - Local Qwen3.5-2B: 2/3 with all tool schemas shown up front; 0/3 when it must search for tools first (the
   deployment default).
-- GLM-5.3 and GLM-5.3-Flash: PASS, once the date fix (step 4 above) was in.
+- GLM-5.3 and GLM-5.3-Flash: PASS, once the date fix (step 4 above) was in; GLM-5.3-Flash also PASSes with the
+  runner in its container, through the model proxy.
+
+The verifier was signed off by you on 2026-12-09.
 
 ### todo/002 (deleted)
 
@@ -273,6 +278,18 @@ runner exits. A log is never rewritten: changes only add fields or kinds, and a 
 `v`. The line format is `foundry/schema/events.v1.schema.json`; `uv run python -m foundry.events runs/<attempt>`
 checks one log against it.
 
+**Reading an attempt:** `uv run foundry show <attempt id | latest>` prints it from the log alone
+(`src/foundry/trajectory.py` turns the log into steps, `src/foundry/show.py` prints them):
+- a header (task, model and window, date, harness and image versions, whether the log is valid, the label);
+- the setup before the first model request;
+- the prompt as the model saw it, date stamp included;
+- numbered steps: model turns with their tokens, and tool calls with approval, MCP exchanges and result;
+- the end of the run, the final answer, the verdict and the label.
+
+Every log line belongs to exactly one part, and a line the reader doesn't know is shown as its own step.
+`--thinking` shows the model's thinking, `--setup` the full system prompt and tool definitions, and `--raw` the log
+lines under each part. Colour turns off in a pipe or with `NO_COLOR`.
+
 ---
 
 ## 11. Where we are
@@ -284,30 +301,34 @@ The plan has phases (`docs/03-trajectory-framework-plan.md`). Each one is planne
 | 0 | Model access, harness installed and pinned, first tool call inside the harness | ✅ done (12-01 to 12-03) |
 | 1 | The to-do environment, todo/001, the shared verifier, the bridge | ✅ done (closed 12-09) |
 | 1.5 | The teacher through the harness: Bitdeer connector, model log, remote summaries, date fix | ✅ done (closed 12-09) |
-| 2 | Trajectory format and recorder, full task format, `run_task` command | ⬜ next |
-| 3 | Batches: many tasks × many attempts in parallel, one environment each; 15–20 tasks on two apps | ⬜ |
+| 2 | Foundry: the task format, control and runner, one event log per attempt, the runner in a container with a model proxy, the terminal reader | ✅ done (closed 12-09) |
+| 3 | Batches: many tasks × many attempts in parallel, one environment each; 15–20 tasks on two apps | ⬜ next |
 | 4 | Teacher shaped more exactly like the student (its tokenizer, limits), spending cap per batch | ⬜ |
 | 5 | More apps (CRM, email, calendar, files) and a task factory: a model writes new tasks, the gates filter them | ⬜ |
 | 6 | Environment factory: a model builds a whole new app from a spec | ⬜ |
 | 7 | Distillation: train the student on the recordings, evaluate it inside qvac-harness | ⬜ |
 | 8 | Close the loop: the student makes its own data and improves in rounds | ⬜ |
 
-The bridge hardening sheet (`docs/04`) was removed on 2026-12-09. Its open items are now in the plan: recording
-approvals, refusing an `exec` tool and labelling local-model failures INFRA (Phase 2); one stack per attempt and
-cancelling a run before verify (Phase 3).
+The bridge hardening sheet (`docs/04`) was removed on 2026-12-09. Its Phase 2 items are done: approvals are
+recorded, any tool outside the task's allowlist (`exec` included) stops the attempt, and local-model failures are
+INFRA. Its Phase 3 items are in the plan: one stack per attempt, and cancelling a run before verify.
+
+Carried forward from Phase 2 (in `docs/03`): close the runner's way to the Mac's published ports before the first
+terminal task; decide live or frozen web before web tools; research the harness's platform line before Phase 3
+collects training data.
 
 `docs/01-self-improvement-roadmap.md` is the original 9-week math/GRPO training plan. Whether it is replaced, paused
 or run alongside this one is still open.
 
 ### Waiting on you
 
-- [ ] Commit the harness pointer in SIMS (`vendor/qvac-harness` → `sims-research`).
+- [ ] Commit the Phase 2.7 and 2.8 changes.
 - [ ] Later, not blocking: whether to open a PR from `sims-research` to Tether's main; the exact student models and
       their windows (Phase 4).
 
 ### Next for Claude, once you decide
 
-- Zoom into Phase 2 and plan it with you.
+- Zoom into Phase 3 and plan it with you.
 
 ---
 
@@ -319,7 +340,7 @@ or run alongside this one is still open.
 | `docs/01-self-improvement-roadmap.md` | The original 9-week GRPO training plan (status open, see §11). |
 | `docs/02-learning-mode-agreement.md` | How we work: Claude builds and explains; you own verifiers and evaluation. |
 | `docs/03-trajectory-framework-plan.md` | **The current plan**, phase by phase, with a change log. |
-| `docs/implementation/` | The zoomed-in plan of the phase in progress (now `phase-2.md`). Temporary: deleted when its phase closes. |
+| `docs/implementation/` | The zoomed-in plan of the phase in progress (none open now; Phase 3's will be `phase-3.md`). Temporary: deleted when its phase closes. |
 | `notes/notes01.md` | Background: the goal, H Company's task factory, how the harness works, distillation ideas. |
 | `notes/notes02.md` | The harness inside SIMS, the toolchain, environment design, MCP. |
 | `notes/notes03.md` | Phase 1: the to-do app, why the bridge, the verifier structure, first results. |
@@ -329,11 +350,11 @@ or run alongside this one is still open.
 | `src/sims/verify/` | Shared verifier code (`world.check`). |
 | `src/sims/check.py`, `src/sims/models/` | Model connection checks (`uv run python -m sims.check`). |
 | `foundry/runner/` | Foundry's runner (`run.ts`, started by control): spec, bridge, Bitdeer connector, clock, logs. Tests in `foundry/runner/test/`. It imports the harness by relative path. `Dockerfile` (its image) and `compose.yaml` (its service, merged into an env's project). |
-| `src/foundry/` | Foundry control (`uv run foundry run <task>`, `uv run foundry build`): task loader, the env's doors, the label, one attempt, the runner's container (`container.py`). `foundry show` comes in 2.7. |
+| `src/foundry/` | Foundry control (`uv run foundry run <task>`, `uv run foundry build`): task loader, the env's doors, the label, one attempt, the runner's container (`container.py`), the event log (`events.py`), the reader (`foundry show`: `trajectory.py`, `show.py`). |
 | `scripts/setup-harness.sh` | Fresh clone or check-up: harness submodule, `uv sync`, the runner image and its tests on Linux; with the right Node and Bun, also the harness's dependencies and the runner tests on the Mac (for `--host`). |
 | `experiments/` | `01-hello-harness.ts`, the first test, kept as a record. |
 | `config/runner.json` | Which model runs, windows, budget. |
-| `tests/` | Verifier library tests, the gate test for all tasks, the task format, and Foundry control (label, doors, one attempt with fakes). |
+| `tests/` | Verifier library tests, the gate test for all tasks, the task format, and Foundry control (label, doors, one attempt with fakes, the event log, the reader). Recorded logs in `tests/fixtures/events/`. |
 | `runs/` | One folder per attempt. |
 | `vendor/qvac-harness` | Tether's harness, pinned. Changes go on branches in tetherto/qvac-harness. |
 
@@ -355,7 +376,10 @@ uv run foundry run todo/001                     # the model in config/runner.jso
 uv run foundry run todo/001 --model glm-5.3     # another entry, this run only
 nvm use && uv run foundry run todo/001 --host --model local   # on the Mac: local models
 
-# 3. checks that need no model
+# 3. read it
+uv run foundry show latest                      # or an attempt id; add --thinking, --setup, --raw
+
+# 4. checks that need no model
 uv run pytest tests/test_task_gates.py -q     # verifiers against correct and wrong end states
 uv run pytest envs/todo/tests -q              # the app and its tools
 uv run pytest tests -q                        # task format, Foundry control (+ container probes, stack up)
@@ -363,5 +387,4 @@ node --test foundry/runner/test/*.test.ts     # the runner, on the Mac
 docker run --rm --entrypoint node $(uv run foundry build) --test 'foundry/runner/test/*.test.ts'  # on Linux
 ```
 
-Then open the newest folder in `runs/`: `attempt.json` first, then `events.jsonl` for everything that happened, in
-order (a terminal reader, `uv run foundry show`, comes in Phase 2.7).
+Each attempt's files are in `runs/<attempt>/` (§10); `foundry show` reads them, so you rarely need to open them.

@@ -1,6 +1,6 @@
 # Trajectory Framework: Phased Plan (interim)
 
-**Status:** interim plan as of 2026-12-09. Phases 0, 1 and 1.5 are done; Phase 2 is next. It will change as the work evolves. Each phase is outlined here and planned in detail ("zoomed in") when we start it. Decisions and background are in `notes/notes01.md` and `notes/notes02.md`.
+**Status:** interim plan as of 2026-12-09. Phases 0, 1, 1.5 and 2 are done; Phase 3 is next. It will change as the work evolves. Each phase is outlined here and planned in detail ("zoomed in") when we start it. Decisions and background are in `notes/notes01.md` and `notes/notes02.md`.
 
 Working style: build-and-explain (`docs/02-learning-mode-agreement.md`). You own the verifiers and the evaluation.
 
@@ -115,24 +115,45 @@ stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
 - **Left for later, not blocking:** opening a PR from `sims-research` to Tether's main; the exact remote model
   names (each gets a tool-call and thinking-switch check) and the window per student (Phase 4).
 
-### Phase 2: Trajectories and verifier gates 🔄
-**Zoomed in:** `docs/implementation/phase-2.md` (sub-phases 2.0–2.8; temporary, deleted when Phase 2 closes). It
-supersedes the list below where they differ.
-- **Builds:**
-  - `foundry/runner/` (it reaches the harness by relative path, not an `@qvac/harness` link: decided in
-    sub-phase 2.0) and `scripts/setup-harness.sh`.
-  - `SIMS/CLAUDE.md` and links to the harness skills.
-  - A trajectory JSON format and recorder.
-  - The task format (`tasks/<env>/<id>/`: `task.yaml`, verifier, golden state, near misses).
-  - Gate tests.
-  - `uv run python -m sims.run_task todo/001`.
-  - Open runner items, carried over from the bridge hardening sheet (`docs/04`, removed 2026-12-09; it is only in
-    git history and is no longer kept up to date):
-    - record every approval decision (today every tool call is approved and nothing is written down);
-    - refuse to start an attempt if an `exec` tool is offered (it could reach the control token);
-    - label an attempt INFRA when a local model fails (done for remote models only).
-- **Done when:** one trajectory can be read end to end; the gate tests pass for each task; you've signed off on the verifier.
-- **You own:** the verifiers and the gate rules.
+### Phase 2: Trajectories and verifier gates ✅ done (built and closed 2026-12-09)
+Planned in detail in `docs/implementation/phase-2.md` (sub-phases 2.0–2.8), deleted when the phase closed; it is in
+git history. What it built:
+- **Foundry**, in two parts:
+  - **control** (Python, `src/foundry/`, `uv run foundry`) holds the secrets, checks health, resets, reads the
+    world's date, verifies and labels;
+  - the **runner** (TypeScript, `foundry/runner/`, formerly `runner-ts/`) runs the harness loop for one attempt
+    from a `spec.json` and never sees the control token.
+  - The runner reaches the harness by relative path, not an `@qvac/harness` link. `scripts/setup-harness.sh` sets
+    up a fresh clone; `CLAUDE.md` links to the harness's own rules and skills.
+- **The task format:** `tasks/<env>/<id>/task.yaml` (prompt, doors, tool allowlist, run settings), `task.md`,
+  `verifier.py`, `gates.json`. A Python-only loader with a strict schema. The task hash covers `task.yaml` and
+  `verifier.py`, and there is no hand-kept version field. `gates.json` replaced the planned `golden/` and
+  `near_miss/` folders.
+- **One command:** `uv run foundry run <task> [--model] [--timeout] [--host]`, replacing the planned
+  `sims.run_task`. Experiment 02 is deleted.
+- **The event log:** one `runs/<id>/events.jsonl` per attempt, raw and in order, from five sources (control, runner,
+  harness, model, mcp). It is never rewritten, and changes only add fields or kinds. It replaced the planned
+  "trajectory JSON format" and the old `model.jsonl` and `wire.jsonl`. `attempt.json` is a summary built from it,
+  and the line format is `foundry/schema/events.v1.schema.json`.
+- **Runner guards:** the task's tool allowlist is checked on every model request (any other tool, `exec` included,
+  is INFRA). Harness errors are INFRA except a reached budget or a context overflow. Every approval is recorded.
+  The harness version is recorded and warned about when dirty or off the pin, never refused.
+- **The runner in a container**, on an agent network where the only app service is MCP. Its image tag is the
+  harness commit plus a hash of the runner code. `--host` keeps the node path for local models (Docker on macOS
+  has no GPU).
+- **A model proxy**, one per attempt, holds the Bitdeer key, so the runner holds no secret. The internet stays
+  open, so web tools can come later.
+- **The terminal reader:** `uv run foundry show <attempt|latest> [--raw] [--thinking] [--setup]`, built over the
+  event log alone.
+- **Done when:** one trajectory can be read end to end ✅; the gate tests pass for each task ✅; you've signed off on
+  the todo/001 verifier ✅ (2026-12-09); an attempt runs with the runner in a container, holding no control token ✅.
+- **Carried forward:**
+  - close the runner's way to the Mac's published ports (`host.docker.internal`) before the first terminal task
+    (Phase 5);
+  - live web or a frozen copy, decided when a task type needs web tools (Later);
+  - the platform line: research what the harness's `platform` setting controls before Phase 3 collects training
+    data (Phase 3);
+  - an HTML reader in a Foundry UI (Phase 3's hand review is its first user).
 
 ### Phase 3: Batches ⬜
 - **Builds:**
@@ -143,6 +164,12 @@ supersedes the list below where they differ.
   - One stack per attempt also settles two runner rules carried over from the removed hardening sheet: no two
     attempts share an env or an MCP session; and once runs get a time limit, a cancelled run is stopped before
     verify so a late write cannot land in the next attempt.
+  - Before training data is collected: the platform line. The harness writes "You run on <OS>." into the system
+    prompt, and the same `platform` setting decides which skills are offered and how some tools behave. In the
+    container it says Linux. Research what it controls, then decide what training runs present (carried from
+    Phase 2).
+  - An HTML reader for trajectories, inside a Foundry UI, over the same steps as `foundry show`
+    (`src/foundry/trajectory.py`), for the hand review below.
   - Optional, for date variety in training data: seed dates stored as offsets from "today", and `SIMS_TODAY` picked
     per attempt. The runner already stamps each run with the env's date (`foundry/runner/clock.ts`) and verifiers work from
     `world.today`, so only the seed changes.
@@ -161,6 +188,9 @@ The connector and the remote fold moved to Phase 1.5. What is left:
 - **Builds:**
   - CRM, email and calendar apps from the template.
   - An office/files environment that uses qvac-harness's built-in file and office tools.
+  - **Before the first terminal (`exec`) task:** close the runner's way to the Mac's published ports. Today the
+    runner container reaches them through `host.docker.internal`, and the backend API takes no token (carried from
+    Phase 2). The container already has an empty `/workspace` for file and office tasks.
   - Multi-app tasks.
   - A **task factory:** a strong coding model writes new tasks, verifiers and near misses, filtered automatically by the gates.
 - **Done when:** generated tasks pass the gates, and a hand review of 20 shows what share are actually good.
@@ -172,7 +202,7 @@ The connector and the remote fold moved to Phase 1.5. What is left:
 
 ### Phase 7: Distillation (training and evaluation) ⬜
 - **Builds:**
-  - SFT data exported from the run logs, one example per model request with loss on assistant turns only. It includes fold summaries, recovery turns and the data-mix rules (notes01 §9).
+  - SFT data exported from the event logs (`runs/<id>/events.jsonl`), one example per model request with loss on assistant turns only. It includes fold summaries, recovery turns and the data-mix rules (notes01 §9).
   - De-duplication; held-out environments.
   - Fine-tune the student, convert to GGUF, **evaluate inside qvac-harness locally**, alongside qvac's benchmarks (BFCL, τ²-bench, Terminal-Bench).
 - **Done when:** a fine-tuned student does measurably better than the base model on held-out environments, beyond run-to-run noise (at least 3 seeds).
@@ -189,6 +219,9 @@ The connector and the remote fold moved to Phase 1.5. What is left:
 - **Browser-as-text door:** a browser MCP on the same apps.
 - **Screen door:** screenshots and clicks; needs a vision student and a qvac-harness plugin.
 - Real off-the-shelf software as environments, in Compose with its own services.
+- **Web tools** (`web_search`, `web_fetch`): the runner's network reaches the internet, but live results change
+  from day to day. Decide, when a task type needs them, whether training tasks use the live web or a frozen copy
+  (carried from Phase 2).
 
 ---
 
@@ -205,4 +238,5 @@ The connector and the remote fold moved to Phase 1.5. What is left:
 | 2026-12-06 | One clock per attempt: the harness is stamped with the env's `today`, not the machine's. Phase 3 gains the optional relative-dates item |
 | 2026-12-09 | Phase 2 started: zoomed-in plan in `docs/implementation/phase-2.md` (Foundry control + runner, one event log per attempt, runner in a container, terminal reader) |
 | 2026-12-09 | `docs/04-bridge-hardening.md` removed. Its open items moved here (Phase 2: approvals, `exec` check, local-model INFRA; Phase 3: one stack per attempt, cancel before verify). References to it in code and docs reworded |
+| 2026-12-09 | Phase 2 closed by you: the todo/001 verifier signed off, the reader checked by reading trajectories. Built: Foundry (control + runner), `task.yaml`, `foundry run`, the event log, runner guards, the runner container and model proxy, `foundry show`. Carried forward: host gateway (Phase 5), platform line and HTML reader (Phase 3), live or frozen web (Later). `docs/implementation/phase-2.md` deleted. Next: Phase 3 |
 | 2026-12-05 | Phase 1.5 added (teacher through the harness, moved ahead of Phase 2) and built: Bitdeer connector, model log, remote fold as an opt-in harness branch. Phase 4 reduced to what is left |

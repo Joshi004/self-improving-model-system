@@ -1,0 +1,99 @@
+{
+  "v": 1,
+  "attemptId": "2026-12-09T12-55-38Z_todo-001_82b51a",
+  "task": "todo/001",
+  "taskHash": "sha256:a56916441a93e204e9ffc005af84389fc42253b1db3d8af00da7ad453a4b0dbb",
+  "env": "todo",
+  "envHash": "sha256:db5fb7fff53d2c25ba3497eaf918dfaef2fb8d1b9cbaba716720b1afa7a9c065",
+  "model": "Qwen3.5-2B-Q4_K_M",
+  "modelChoice": {
+    "name": "local",
+    "type": "local",
+    "source": "--model"
+  },
+  "remote": null,
+  "prompt": "Mark every overdue task in my Home list as done.",
+  "clock": {
+    "today": "2026-12-03",
+    "stampedAt": "2026-12-03T10:00:00+04:00",
+    "source": "GET /meta/today"
+  },
+  "defer": true,
+  "maxToolRounds": 10,
+  "toolsHash": "sha256:4b9100c3cbbbcc9ac78fec2d13d2b2ce4a5df652419923027d656344cb9d2b10",
+  "sims": {
+    "commit": "7c6ecaadd60ab232b58351eaf451be7efcecb282",
+    "dirty": true
+  },
+  "harness": {
+    "commit": "9f36786d0112cadec55547acebd60abe02460873",
+    "dirty": false,
+    "pinned": "9f36786d0112cadec55547acebd60abe02460873"
+  },
+  "image": null,
+  "imageId": null,
+  "startedAt": "2026-12-09T12:55:38.960Z",
+  "durationMs": 21750,
+  "label": "FAIL",
+  "reasons": [],
+  "verdict": {
+    "task": "todo/001",
+    "passed": false,
+    "reasons": [
+      "missing: tasks 5 ('Pay electricity bill'): done should be true, is false",
+      "missing: tasks 6 ('Fix leaking kitchen tap'): done should be true, is false"
+    ],
+    "warnings": [],
+    "details": {
+      "today": "2026-12-03",
+      "targets": [
+        5,
+        6
+      ],
+      "done_now": [
+        3,
+        7,
+        13
+      ],
+      "expected": [
+        "Change('tasks', 5, done=True)",
+        "Change('tasks', 6, done=True)"
+      ],
+      "changes": []
+    }
+  },
+  "health": {
+    "before": {
+      "ok": true,
+      "services": {
+        "db": "ok",
+        "backend": "ok",
+        "mcp": "ok"
+      }
+    },
+    "after": {
+      "ok": true,
+      "services": {
+        "db": "ok",
+        "backend": "ok",
+        "mcp": "ok"
+      }
+    }
+  },
+  "toolCalls": 5,
+  "toolOutcomes": {
+    "ok": 4,
+    "tool_error": 0,
+    "infra": 0
+  },
+  "modelUsage": null,
+  "runner": {
+    "how": "host",
+    "exitCode": 0,
+    "durationMs": 21603,
+    "cutOff": false
+  },
+  "spec": "spec.json",
+  "log": "events.jsonl",
+  "lines": 68
+}

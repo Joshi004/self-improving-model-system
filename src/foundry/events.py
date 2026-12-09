@@ -148,31 +148,31 @@ def validate(path: Path) -> list[str]:
             problems.append(f"{where}: expected seq {index}")
     if not events:
         return ["the log is empty"]
-    if _key(events[0]) != ("control", "attempt-start"):
+    if line_key(events[0]) != ("control", "attempt-start"):
         problems.append("the first line is not control/attempt-start")
-    labels = [e for e in events if _key(e) == ("control", "label")]
-    if len(labels) != 1 or _key(events[-1]) != ("control", "label"):
+    labels = [e for e in events if line_key(e) == ("control", "label")]
+    if len(labels) != 1 or line_key(events[-1]) != ("control", "label"):
         problems.append("the log does not end with exactly one control/label line")
     return problems
 
 
-def _key(event: Event) -> tuple[Any, Any]:
+def line_key(event: Event) -> tuple[Any, Any]:
     return event.get("source"), event.get("kind")
 
 
-def _first(events: list[Event], source: str, kind: str) -> Event | None:
-    return next((e for e in events if _key(e) == (source, kind)), None)
+def first_line(events: list[Event], source: str, kind: str) -> Event | None:
+    return next((e for e in events if line_key(e) == (source, kind)), None)
 
 
-def _data(event: Event | None) -> dict[str, Any]:
+def line_data(event: Event | None) -> dict[str, Any]:
     data = event.get("data") if event else None
     return data if isinstance(data, dict) else {}
 
 
 def runner_report(events: list[Event]) -> dict[str, Any] | None:
     """The runner's report (its last `runner/report` line), or None when it wrote none we can use."""
-    reports = [e for e in events if _key(e) == ("runner", "report")]
-    report = _data(reports[-1]) if reports else None
+    reports = [e for e in events if line_key(e) == ("runner", "report")]
+    report = line_data(reports[-1]) if reports else None
     if not report or not isinstance(report.get("infraReasons"), list):
         return None
     return report
@@ -180,29 +180,29 @@ def runner_report(events: list[Event]) -> dict[str, Any] | None:
 
 def summary(events: list[Event]) -> dict[str, Any]:
     """attempt.json: a short summary of the attempt, built from its log and nothing else."""
-    start_line = _first(events, "control", "attempt-start")
-    start = _data(start_line)
+    start_line = first_line(events, "control", "attempt-start")
+    start = line_data(start_line)
     task = start.get("task") or {}
     env = start.get("env") or {}
     model = start.get("model") or {}
     entry = model.get("entry") or {}
     remote = entry.get("type") == "remote"
     run = start.get("run") or {}
-    today = _data(_first(events, "control", "today")).get("today")
+    today = line_data(first_line(events, "control", "today")).get("today")
     health = {
-        _data(e).get("when"): {k: v for k, v in _data(e).items() if k != "when"}
+        line_data(e).get("when"): {k: v for k, v in line_data(e).items() if k != "when"}
         for e in events
-        if _key(e) == ("control", "health")
+        if line_key(e) == ("control", "health")
     }
-    runner_start = _first(events, "control", "runner-start")
-    runner_exit = _first(events, "control", "runner-exit")
-    label_line = _first(events, "control", "label")
+    runner_start = first_line(events, "control", "runner-start")
+    runner_exit = first_line(events, "control", "runner-exit")
+    label_line = first_line(events, "control", "label")
     report = runner_report(events) or {}
     clock = report.get("clock") if isinstance(report.get("clock"), dict) else {}
     calls = (report.get("bridge") or {}).get("calls") or []
     outcomes = Counter(call.get("outcome") for call in calls)
     model_report = report.get("modelReport")
-    exit_data = _data(runner_exit)
+    exit_data = line_data(runner_exit)
 
     return {
         "v": SUMMARY_VERSION,
@@ -247,9 +247,9 @@ def summary(events: list[Event]) -> dict[str, Any]:
         "imageId": start.get("imageId"),
         "startedAt": start_line.get("t") if start_line else None,
         "durationMs": _ms_between(start_line, label_line),
-        "label": _data(label_line).get("label"),
-        "reasons": _data(label_line).get("reasons", []),
-        "verdict": _data(_first(events, "control", "verify")).get("verdict"),
+        "label": line_data(label_line).get("label"),
+        "reasons": line_data(label_line).get("reasons", []),
+        "verdict": line_data(first_line(events, "control", "verify")).get("verdict"),
         "health": {"before": health.get("before"), "after": health.get("after")},
         "toolCalls": report.get("toolCalls", 0),
         "toolOutcomes": {k: outcomes.get(k, 0) for k in ("ok", "tool_error", "infra")},
@@ -265,7 +265,7 @@ def summary(events: list[Event]) -> dict[str, Any]:
         "runner": (
             {
                 # host or container
-                "how": _data(runner_start).get("how"),
+                "how": line_data(runner_start).get("how"),
                 "exitCode": exit_data.get("exitCode"),
                 "durationMs": exit_data.get("durationMs"),
                 "cutOff": exit_data.get("cutOff"),
@@ -273,7 +273,7 @@ def summary(events: list[Event]) -> dict[str, Any]:
             if runner_exit
             else None
         ),
-        "spec": _data(runner_start).get("spec") if runner_start else None,
+        "spec": line_data(runner_start).get("spec") if runner_start else None,
         "log": EVENTS_FILE,
         "lines": len(events),
     }
