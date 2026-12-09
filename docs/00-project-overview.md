@@ -116,6 +116,8 @@ This is what `experiments/02-todo-mcp.ts` does when you run it:
 ## 5. Experiment vs task: how they relate
 
 - A **task** is data: *what* to do and *how to judge it*. A task folder holds:
+  - `task.yaml`: the task as data: the prompt, the doors and tools the model may use, the run settings. Read by
+    Foundry control (`src/foundry/task.py`), which also fingerprints it with `verifier.py` as the task hash.
   - `task.md`: for people. The prompt, the intent, the traps, the answer key.
   - `verifier.py`: the expected end state.
   - `gates.json`: tests that prove the verifier is right.

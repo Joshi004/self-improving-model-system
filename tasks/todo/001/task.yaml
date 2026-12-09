@@ -1,0 +1,17 @@
+# todo/001: the task as data, read by Foundry control (src/foundry/task.py).
+# For people (intent, traps, answer key): task.md. The verifier: verifier.py; its tests: gates.json.
+
+id: todo/001
+env: todo
+prompt: Mark every overdue task in my Home list as done.
+doors: [mcp]                    # how the model may act: mcp now; browser, exec, files later
+tools:                          # allowlist: the only tools the model may be offered (2.4 enforces)
+  - todo__list_tasks
+  - todo__complete_task
+  - todo__create_task
+  - todo__update_task
+  - todo__delete_task
+run:
+  defer: true                   # McpPlugin's deferred tools (deployment default)
+  max_tool_rounds: 10           # the harness default (MAX_TOOL_ROUNDS); long tasks may raise it
+tags: [dates, filtering, traps]

@@ -33,8 +33,8 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 
 | Sub-phase | What | Status |
 |---|---|---|
-| 2.0 | Layout: `runner-ts` becomes Foundry; setup script; CLAUDE.md links | 🔄 |
-| 2.1 | Task format: `task.yaml`, loaders, tool allowlist | ⬜ |
+| 2.0 | Layout: `runner-ts` becomes Foundry; setup script; CLAUDE.md links | ✅ |
+| 2.1 | Task format: `task.yaml`, loader, tool allowlist | 🔄 |
 | 2.2 | Split control and runner; `uv run foundry run <task>` | ⬜ |
 | 2.3 | The event log: one `events.jsonl` per attempt | ⬜ |
 | 2.4 | Runner guards: tool allowlist, local-model INFRA, harness version check | ⬜ |
@@ -100,7 +100,7 @@ Out of scope for Phase 2 (where they go instead):
 
 ---
 
-## 2.0 Layout: Foundry 🔄
+## 2.0 Layout: Foundry ✅
 
 **Goal:** the code has the shape and names of the application before we add to it.
 
@@ -121,20 +121,27 @@ Out of scope for Phase 2 (where they go instead):
 **Check:** `node --test foundry/runner/test/*.test.ts`, `uv run pytest`, and one experiment 02 run on
 `glm-5.3-flash` all pass; `grep -r runner-ts` finds nothing outside the change log.
 
-**Result:** —
+**Result:** closed 2026-12-09. Built as planned: `foundry/runner/` (52 tests pass), `src/foundry/` with
+`uv run foundry` (`run` and `show` are placeholders until 2.2 and 2.7), `scripts/setup-harness.sh` (inits the
+submodule only on a fresh clone and warns, never moves, when the checkout is off the pin or dirty; checks Node and
+Bun, installs nothing itself), and a `CLAUDE.md` layout list plus a section on the harness's own `CLAUDE.md` and
+skills. Experiment 02 PASSed on `glm-5.3-flash` from the new paths with the same `toolsHash` as before the move.
+Changes from the plan: the folder names were kept as proposed; the runner still reaches the harness by relative
+path (`../../vendor/qvac-harness/...`), not an `@qvac/harness` package link; the CLI uses argparse; `notes/` keeps
+its dated mentions of `runner-ts`, so the grep check excludes it. Noticed: plain `uv run pytest` also collects the
+harness's `bench` tests (20 skips); not changed here.
 
 ---
 
-## 2.1 Task format ⬜
+## 2.1 Task format 🔄
 
 **Goal:** a task is data. The runner can run any task without code changes.
 
 **Builds:**
-- `tasks/<env>/<id>/task.yaml`, read by both Python and TypeScript. Proposed fields:
+- `tasks/<env>/<id>/task.yaml`, read by Foundry control (Python). Fields:
 
   ```yaml
   id: todo/001
-  version: 1                      # bump on any change to the prompt, seed facts or verifier
   env: todo
   prompt: Mark every overdue task in my Home list as done.
   doors: [mcp]                    # how the model may act: mcp now; browser, exec, files later
@@ -153,17 +160,26 @@ Out of scope for Phase 2 (where they go instead):
   `tool_search` and other tools the harness adds itself are allowed by the runner, not listed per task.
 - The folder keeps `task.md` (for people: intent, traps, answer key), `verifier.py`, `gates.json`. The old plan's
   `golden/` and `near_miss/` folders are not needed: `gates.json` already holds the correct and near-miss cases.
-- A loader in each language, with a schema check that rejects unknown or missing fields.
-- A **task hash**: sha256 over the task folder's files, recorded with every attempt (2.3), so a trajectory says
-  exactly which version of the task it ran.
+- A loader in Python only (`src/foundry/task.py`), with a schema check that rejects unknown or missing fields. The
+  runner never reads `task.yaml`: from 2.2 it gets the task's fields through `spec.json`.
+- A **task hash**: sha256 over `task.yaml` and `verifier.py`, the files that change what the model sees or how it
+  is judged, recorded with every attempt (2.3), so a trajectory says exactly which version of the task it ran.
+  There is no hand-kept `version` field.
 - Move todo/001 onto it; `task.md` loses its "The full task format comes in Phase 2" line.
 - The gate test also checks that every task folder has a valid `task.yaml`.
 
-**Decide first:** the field list above; whether `version` is kept by hand or the hash alone is enough.
+**Decide first:** settled with you on 2026-12-09: the field list without `version`; the hash alone, over
+`task.yaml` and `verifier.py`; the loader in Python only.
 
-**Check:** loader tests pass in both languages; `uv run pytest tests/test_task_gates.py` passes.
+**Check:** `uv run pytest tests/test_task_format.py tests/test_task_gates.py` passes.
 
-**Result:** —
+**Result:** draft, for you to close. Built: `tasks/todo/001/task.yaml`; `src/foundry/task.py` (`load_task`,
+`task_hash`, `task_dirs`; PyYAML added); `tests/test_task_format.py` (todo/001 loads, 26 refusal cases
+with the field named, the hash follows only `task.yaml` and `verifier.py`); `tests/test_task_gates.py` checks that
+every task folder is complete, without needing the stack. todo/001's hash: `sha256:a569164…`. Changes from the plan:
+the loader is Python only, there is no `version` field, and the hash covers two files rather than the whole folder.
+All fields are required; the only door accepted is `mcp`; `tool_search` may not be listed. Experiment 02 still
+carries its own prompt until 2.2 deletes it.
 
 ---
 
@@ -393,3 +409,5 @@ controls. Questions:
 | Date | Change |
 |---|---|
 | 2026-12-09 | Created from the Phase 2 discussion: Foundry (control + runner), the event log, the runner container and networks, model proxy, terminal reader |
+| 2026-12-09 | 2.0 closed. Folder names `foundry/runner/` and `src/foundry/` confirmed. The runner keeps relative imports of the harness instead of the `@qvac/harness` link docs/03 once listed (notes02 option 2 instead of option 1). The CLI uses argparse |
+| 2026-12-09 | 2.1 decisions: the `task.yaml` loader is Python only (the runner reads `spec.json` from 2.2, so it needs no YAML parser); no `version` field; the task hash covers `task.yaml` and `verifier.py` only (not `task.md`, `gates.json`) |

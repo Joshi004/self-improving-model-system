@@ -1,5 +1,6 @@
 """Every task's gates, from its tasks/<env>/<id>/gates.json. A task is accepted only if:
 
+  - its folder is complete: a valid task.yaml (src/foundry/task.py), verifier.py and gates.json,
   - the untouched start state FAILS,
   - every "correct" case PASSES (and shows its expect_warning, if given),
   - every "near_misses" case FAILS (with its expect_reason, if given).
@@ -20,6 +21,8 @@ from typing import Any
 import httpx
 import pytest
 from dotenv import dotenv_values
+
+from foundry.task import load_task, task_dirs
 
 ROOT = Path(__file__).resolve().parents[1]
 GATE_FILES = sorted(ROOT.glob("tasks/*/*/gates.json"))
@@ -52,9 +55,12 @@ def env_clients(env: str) -> tuple[httpx.Client, httpx.Client]:
     return control, api
 
 
-def test_every_task_has_gates():
-    for verifier in ROOT.glob("tasks/*/*/verifier.py"):
-        assert (verifier.parent / "gates.json").is_file(), f"{verifier.parent} has no gates.json"
+@pytest.mark.parametrize("task_dir", task_dirs(ROOT), ids=lambda d: f"{d.parent.name}/{d.name}")
+def test_every_task_is_complete(task_dir: Path) -> None:
+    """Every task folder has a valid task.yaml, a verifier and gates. Needs no running stack."""
+    load_task(f"{task_dir.parent.name}/{task_dir.name}", root=ROOT)
+    for name in ("verifier.py", "gates.json"):
+        assert (task_dir / name).is_file(), f"{task_dir} has no {name}"
 
 
 @pytest.mark.parametrize("task, kind, case", cases())

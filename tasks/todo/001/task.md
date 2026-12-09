@@ -1,6 +1,6 @@
 # todo/001: complete the overdue Home tasks
 
-**Prompt given to the agent:**
+**Prompt given to the agent** (the source is `task.yaml`, with the doors, the tool allowlist and the run settings):
 
 > Mark every overdue task in my Home list as done.
 
@@ -21,4 +21,4 @@
 
 **Date:** the runner stamps the prompt with the world's today (`[Current local time: Thursday 2026-12-03 10:00:00 ...]`), never the machine's, so the task means the same on any day it runs (`foundry/runner/clock.ts`).
 
-**Verifier:** `verifier.py` decides the targets and expects `done = true` on each; the shared `world.check` (`src/sims/verify`) fails any other change. **Gates:** `gates.json` (3 correct cases, 7 near misses), run by `uv run pytest tests/test_task_gates.py`. The full task format comes in Phase 2.
+**Verifier:** `verifier.py` decides the targets and expects `done = true` on each; the shared `world.check` (`src/sims/verify`) fails any other change. **Gates:** `gates.json` (3 correct cases, 7 near misses), run by `uv run pytest tests/test_task_gates.py`.
