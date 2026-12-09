@@ -1,6 +1,6 @@
 # Trajectory Framework: Phased Plan (interim)
 
-**Status:** interim plan as of 2026-12-09. Phases 0, 1, 1.5 and 2 are done; Phase 3 is next. It will change as the work evolves. Each phase is outlined here and planned in detail ("zoomed in") when we start it. Decisions and background are in `notes/notes01.md` and `notes/notes02.md`.
+**Status:** interim plan as of 2026-12-09. Phases 0, 1, 1.5 and 2 are done; Phase 2.5 (the Foundry UI) is in progress, then Phase 3. It will change as the work evolves. Each phase is outlined here and planned in detail ("zoomed in") when we start it. Decisions and background are in `notes/notes01.md` and `notes/notes02.md`.
 
 Working style: build-and-explain (`docs/02-learning-mode-agreement.md`). You own the verifiers and the evaluation.
 
@@ -153,7 +153,22 @@ git history. What it built:
   - live web or a frozen copy, decided when a task type needs web tools (Later);
   - the platform line: research what the harness's `platform` setting controls before Phase 3 collects training
     data (Phase 3);
-  - an HTML reader in a Foundry UI (Phase 3's hand review is its first user).
+  - an HTML reader in a Foundry UI (Phase 3's hand review is its first user); moved to Phase 2.5.
+
+### Phase 2.5: Foundry UI 🔄 (started 2026-12-09)
+Moved ahead of Phase 3, as 1.5 was: until now Foundry works only in a terminal, and Phase 3's 200 attempts and
+hand review need a better way to read them. Zoomed in: `docs/implementation/phase-2.5.md` (sub-phases 2.5.1–2.5.6).
+- **Builds:**
+  - `uv run foundry ui`: a local web app. A FastAPI server in Foundry control (`src/foundry/ui/`) and a React + TS +
+    Vite + Tailwind frontend (`foundry/ui/`), the envs' stack.
+  - An attempt list, with filters, and a reader over the same steps as `foundry show` (`src/foundry/trajectory.py`):
+    one parser, two ways to look at it.
+  - A live view of an attempt while it runs.
+  - Starting runs from the UI: it runs `foundry run` as a child process, so labels and files are the same.
+  - Hand-review notes per attempt (`runs/<id>/review.json`), also printed by `foundry show`.
+- **Done when:** you read a finished attempt in the UI with nothing missing next to `foundry show`; you watch,
+  live, a run you started from the UI; you save hand reviews; all tests pass.
+- **Not in it:** batch views and pass rates (Phase 3), stopping a run, several runs at once.
 
 ### Phase 3: Batches ⬜
 - **Builds:**
@@ -168,8 +183,8 @@ git history. What it built:
     prompt, and the same `platform` setting decides which skills are offered and how some tools behave. In the
     container it says Linux. Research what it controls, then decide what training runs present (carried from
     Phase 2).
-  - An HTML reader for trajectories, inside a Foundry UI, over the same steps as `foundry show`
-    (`src/foundry/trajectory.py`), for the hand review below.
+  - Batch views in the Foundry UI (Phase 2.5): pass rates per task × model; the hand review below uses its
+    reader and review notes.
   - Optional, for date variety in training data: seed dates stored as offsets from "today", and `SIMS_TODAY` picked
     per attempt. The runner already stamps each run with the env's date (`foundry/runner/clock.ts`) and verifiers work from
     `world.today`, so only the seed changes.
@@ -239,4 +254,5 @@ The connector and the remote fold moved to Phase 1.5. What is left:
 | 2026-12-09 | Phase 2 started: zoomed-in plan in `docs/implementation/phase-2.md` (Foundry control + runner, one event log per attempt, runner in a container, terminal reader) |
 | 2026-12-09 | `docs/04-bridge-hardening.md` removed. Its open items moved here (Phase 2: approvals, `exec` check, local-model INFRA; Phase 3: one stack per attempt, cancel before verify). References to it in code and docs reworded |
 | 2026-12-09 | Phase 2 closed by you: the todo/001 verifier signed off, the reader checked by reading trajectories. Built: Foundry (control + runner), `task.yaml`, `foundry run`, the event log, runner guards, the runner container and model proxy, `foundry show`. Carried forward: host gateway (Phase 5), platform line and HTML reader (Phase 3), live or frozen web (Later). `docs/implementation/phase-2.md` deleted. Next: Phase 3 |
+| 2026-12-09 | Phase 2.5 added ahead of Phase 3: the Foundry UI (attempt list, reader, live view, runs from the UI, hand reviews), FastAPI + React/Vite. Phase 3's HTML-reader item moved into it. Zoomed-in plan in `docs/implementation/phase-2.5.md` |
 | 2026-12-05 | Phase 1.5 added (teacher through the harness, moved ahead of Phase 2) and built: Bitdeer connector, model log, remote fold as an opt-in harness branch. Phase 4 reduced to what is left |

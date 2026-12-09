@@ -302,6 +302,7 @@ The plan has phases (`docs/03-trajectory-framework-plan.md`). Each one is planne
 | 1 | The to-do environment, todo/001, the shared verifier, the bridge | ✅ done (closed 12-09) |
 | 1.5 | The teacher through the harness: Bitdeer connector, model log, remote summaries, date fix | ✅ done (closed 12-09) |
 | 2 | Foundry: the task format, control and runner, one event log per attempt, the runner in a container with a model proxy, the terminal reader | ✅ done (closed 12-09) |
+| 2.5 | Foundry UI: attempt list, reader, live view, runs from the UI, hand reviews (`uv run foundry ui`) | 🔄 in progress |
 | 3 | Batches: many tasks × many attempts in parallel, one environment each; 15–20 tasks on two apps | ⬜ next |
 | 4 | Teacher shaped more exactly like the student (its tokenizer, limits), spending cap per batch | ⬜ |
 | 5 | More apps (CRM, email, calendar, files) and a task factory: a model writes new tasks, the gates filter them | ⬜ |
@@ -326,9 +327,10 @@ or run alongside this one is still open.
 - [ ] Later, not blocking: whether to open a PR from `sims-research` to Tether's main; the exact student models and
       their windows (Phase 4).
 
-### Next for Claude, once you decide
+### Next for Claude
 
-- Zoom into Phase 3 and plan it with you.
+- Phase 2.5, the Foundry UI: sub-phases in `docs/implementation/phase-2.5.md`, starting with 2.5.1 (the API).
+- Then zoom into Phase 3 and plan it with you.
 
 ---
 
@@ -340,7 +342,7 @@ or run alongside this one is still open.
 | `docs/01-self-improvement-roadmap.md` | The original 9-week GRPO training plan (status open, see §11). |
 | `docs/02-learning-mode-agreement.md` | How we work: Claude builds and explains; you own verifiers and evaluation. |
 | `docs/03-trajectory-framework-plan.md` | **The current plan**, phase by phase, with a change log. |
-| `docs/implementation/` | The zoomed-in plan of the phase in progress (none open now; Phase 3's will be `phase-3.md`). Temporary: deleted when its phase closes. |
+| `docs/implementation/` | The zoomed-in plan of the phase in progress (now `phase-2.5.md`, the Foundry UI; Phase 3's will be `phase-3.md`). Temporary: deleted when its phase closes. |
 | `notes/notes01.md` | Background: the goal, H Company's task factory, how the harness works, distillation ideas. |
 | `notes/notes02.md` | The harness inside SIMS, the toolchain, environment design, MCP. |
 | `notes/notes03.md` | Phase 1: the to-do app, why the bridge, the verifier structure, first results. |
