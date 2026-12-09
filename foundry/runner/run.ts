@@ -6,7 +6,8 @@
 // checked the env, reset it, read its date and written the event log's opening lines, and which
 // verifies and labels the attempt after this exits. The runner never holds the control token: it
 // reaches only the env's MCP door (the bridge, foundry/runner/bridge.ts) and, for a remote model,
-// Bitdeer (foundry/runner/openai-round.ts).
+// Bitdeer (foundry/runner/openai-round.ts): in a container through the attempt's model proxy, which
+// holds the key (spec.json's `modelUrl`, foundry/runner/model-proxy.ts), on the host directly.
 //
 // It appends its lines to events.jsonl next to spec.json (foundry/runner/attempt.ts), the last one
 // its report, and prints the model's turns to stdout as they arrive, for whoever watches.
@@ -18,8 +19,8 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { CompletionEvent } from '../../vendor/qvac-harness/index.ts'
 import { runAttempt } from './attempt.ts'
+import { bitdeerEndpoint, proxyEndpoint } from './bitdeer.ts'
 import { EVENTS_FILE } from './events.ts'
-import { bitdeerEndpoint } from './openai-round.ts'
 import { readSpec, type Spec } from './spec.ts'
 
 const specFile = process.argv[2]
@@ -39,8 +40,9 @@ try {
 try {
   await runAttempt(spec, {
     logFile: new URL(EVENTS_FILE, pathToFileURL(resolve(specFile))),
-    // the key comes from the environment control started us with, and goes nowhere but Bitdeer
-    endpoint: () => bitdeerEndpoint(process.env),
+    // in a container the proxy holds the key; on the host it comes from the environment control
+    // started us with, and goes nowhere but Bitdeer
+    endpoint: () => (spec.modelUrl ? proxyEndpoint(spec.modelUrl) : bitdeerEndpoint(process.env)),
     show,
     say: (line) => console.log(line)
   })

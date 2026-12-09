@@ -13,7 +13,16 @@ from typing import Any
 
 import pytest
 
-from foundry.attempt import HOST, Placement, RunnerExit, attempt_id, run_attempt, runner_env
+from foundry.attempt import (
+    HOST,
+    MODEL_KEYS,
+    Placement,
+    RunnerExit,
+    attempt_id,
+    model_keys,
+    run_attempt,
+    runner_env,
+)
 from foundry.control import ControlError, Health
 from foundry.events import EVENTS_FILE, EventLog, read_events, validate
 from foundry.models import ModelChoice, choose_model
@@ -94,14 +103,24 @@ class FakeRunner:
     spec: dict[str, Any] | None = None
     spec_text: str = ""
     env: dict[str, str] | None = None
+    # the model keys for the attempt's model proxy, when control asked for one
+    proxy: dict[str, str] | None = None
 
-    def __call__(self, spec: Path, env: dict[str, str], timeout: float) -> RunnerExit:
+    def __call__(
+        self,
+        spec: Path,
+        env: dict[str, str],
+        timeout: float,
+        *,
+        proxy: dict[str, str] | None = None,
+    ) -> RunnerExit:
         self.spec_text = spec.read_text()
         self.spec = json.loads(self.spec_text)
         self.env = env
+        self.proxy = proxy
         log = EventLog(spec.parent / EVENTS_FILE, next_seq=self.spec["log"]["nextSeq"])
         start = {
-            "spec": 2,
+            "spec": 3,
             "attemptId": self.spec["attemptId"],
             "node": "v24",
             "platform": "darwin",
@@ -246,7 +265,9 @@ def test_the_spec_carries_the_task_and_model(tmp_path: Path) -> None:
     assert spec["run"] == {"defer": True, "maxToolRounds": 10}
     assert spec["mcp"] == {"name": "todo", "url": "http://localhost:8100/mcp"}
     assert spec["model"] == REMOTE.as_spec()
-    assert spec["v"] == 2 and spec["log"] == {"nextSeq": 5}
+    assert spec["v"] == 3 and spec["log"] == {"nextSeq": 5}
+    # on the host the runner sends to Bitdeer itself, with the key in its environment
+    assert spec["modelUrl"] is None and runner.proxy is None
 
 
 def test_the_runner_gets_no_control_token(tmp_path: Path) -> None:
@@ -285,6 +306,7 @@ def test_a_container_attempt_records_its_image_and_reaches_mcp_on_the_agent_netw
         "how": "container",
         "image": "sims-foundry-runner:abc-def",
         "container": f"foundry-runner-{result.attempt_id}",
+        "proxy": {"container": f"foundry-proxy-{result.attempt_id}"},
         "timeoutS": 0,
         "nextSeq": 5,
         "spec": "spec.json",
@@ -294,12 +316,34 @@ def test_a_container_attempt_records_its_image_and_reaches_mcp_on_the_agent_netw
     assert summary["runner"]["how"] == "container"
 
 
-def test_a_container_runner_gets_no_host_variables(tmp_path: Path) -> None:
+def test_a_container_runner_gets_no_host_variables_and_no_model_key(tmp_path: Path) -> None:
     runner = FakeRunner()
     attempt(tmp_path, FakeDoors(), runner, place=IN_CONTAINER)
-    # the container has its own PATH and HOME; only the harness settings and the model key go in
-    assert set(runner.env) - {"BITDEER_API_KEY", "BITDEER_BASE_URL"} == {"QVAC_LLM_VERBOSITY"}
+    # the container has its own PATH and HOME; the model proxy holds the key (2.6)
+    assert set(runner.env) == {"QVAC_LLM_VERBOSITY"}
     assert TOKEN not in runner.env.values() and TOKEN not in runner.spec_text
+
+
+def test_a_remote_model_in_a_container_goes_through_the_attempts_model_proxy(
+    tmp_path: Path,
+) -> None:
+    runner = FakeRunner()
+    result = attempt(tmp_path, FakeDoors(), runner, place=IN_CONTAINER)
+    proxy = f"foundry-proxy-{result.attempt_id}"
+    assert runner.spec["modelUrl"] == f"http://{proxy}:8080/v1"
+    # control gives the keys to the proxy, never to the runner or the spec
+    assert runner.proxy is not None and set(runner.proxy) <= set(MODEL_KEYS)
+    assert not any(value in runner.spec_text for value in runner.proxy.values())
+    started = read_events(result.dir / EVENTS_FILE)[4]["data"]
+    assert started["proxy"] == {"container": proxy}
+
+
+def test_a_local_model_in_a_container_has_no_model_proxy(tmp_path: Path) -> None:
+    runner = FakeRunner()
+    local = ModelChoice(name="local", source="--model", entry={"type": "local", "id": "Qwen"})
+    result = attempt(tmp_path, FakeDoors(), runner, choice=local, place=IN_CONTAINER)
+    assert runner.spec["modelUrl"] is None and runner.proxy is None
+    assert "proxy" not in read_events(result.dir / EVENTS_FILE)[4]["data"]
 
 
 def test_runner_env_holds_the_model_key_only_for_a_remote_model(tmp_path: Path) -> None:
@@ -309,6 +353,11 @@ def test_runner_env_holds_the_model_key_only_for_a_remote_model(tmp_path: Path) 
     assert remote["BITDEER_API_KEY"] == "key123" and "SIMS_CONTROL_TOKEN" not in remote
     local = ModelChoice(name="local", source="--model", entry={"type": "local", "id": "Qwen"})
     assert "BITDEER_API_KEY" not in runner_env(local, environ=SHELL, sims_env=sims_env)
+    # in a container the key goes to the model proxy, not the runner
+    in_container = runner_env(REMOTE, environ=SHELL, sims_env=sims_env, host=False)
+    assert "BITDEER_API_KEY" not in in_container
+    assert model_keys(REMOTE, sims_env) == {"BITDEER_API_KEY": "key123"}
+    assert model_keys(local, sims_env) == {}
 
 
 def test_an_env_down_before_the_start_is_infra_and_nothing_runs(tmp_path: Path) -> None:

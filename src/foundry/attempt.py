@@ -10,9 +10,14 @@
 Every step is a line in runs/<attempt>/events.jsonl (src/foundry/events.py): control writes the
 opening lines, the runner appends its own, and control writes the closing ones after it exits.
 
-The runner is started with an environment built from nothing: the harness's own QVAC_* settings,
-for a remote model the Bitdeer key (until the model proxy, 2.6) and, on the host only, PATH, HOME,
-the temp folder, LANG and TERM. So the control token cannot reach it, even by inheritance.
+The runner is started with an environment built from nothing: the harness's own QVAC_* settings
+and, on the host only, PATH, HOME, the temp folder, LANG, TERM and, for a remote model, the Bitdeer
+key. So the control token cannot reach it, even by inheritance.
+
+In a container the runner holds no model key (phase 2.6): a remote model's requests go to the
+attempt's model proxy (foundry/runner/model-proxy.ts, started by src/foundry/container.py), which
+is given the key and adds it. The spec's `modelUrl` names the proxy; it is null on the host and for
+a local model.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from dotenv import dotenv_values
 
@@ -37,15 +42,17 @@ from foundry.models import ModelChoice
 from foundry.provenance import HARNESS_DIR, env_hash, git_pin, harness_pin, harness_warnings
 from foundry.task import ROOT, Task
 
-SPEC_VERSION = 2
+SPEC_VERSION = 3
 RUNNER_ENTRY = "foundry/runner/run.ts"
 TODAY_SOURCE = "GET /meta/today"
 DEFAULT_TIMEOUT_S = 1800.0
 # copied from control's environment into a host runner's; nothing else is (a container has its own)
 RUNNER_ENV_KEYS = ("PATH", "HOME", "TMPDIR", "LANG", "TERM")
 RUNNER_ENV_PREFIX = "QVAC_"
-# from SIMS/.env, for a remote model only
+# from SIMS/.env, for a remote model only: to the runner on the host, to the model proxy in a container
 MODEL_KEYS = ("BITDEER_API_KEY", "BITDEER_BASE_URL")
+# where the model proxy listens on the agent network (foundry/runner/model-proxy.ts PROXY_PORT)
+PROXY_PORT = 8080
 
 T = TypeVar("T")
 
@@ -75,6 +82,16 @@ def container_name(attempt: str) -> str:
     return f"foundry-runner-{attempt}"
 
 
+def proxy_name(attempt: str) -> str:
+    """The model proxy container's name, and so its host name on the agent network: one per attempt."""
+    return f"foundry-proxy-{attempt}"
+
+
+def proxy_url(attempt: str) -> str:
+    """The model proxy's base URL as the runner reaches it (spec.json's `modelUrl`)."""
+    return f"http://{proxy_name(attempt)}:{PROXY_PORT}/v1"
+
+
 @dataclass(frozen=True)
 class RunnerExit:
     # None when it never exited by itself (timeout, Ctrl-C, could not start)
@@ -84,8 +101,21 @@ class RunnerExit:
     duration_ms: int
 
 
-# spec.json's path, the runner's environment, the timeout in seconds
-StartRunner = Callable[[Path, dict[str, str], float], RunnerExit]
+class StartRunner(Protocol):
+    """Starts the runner and waits for it.
+
+    spec.json's path, the runner's environment, the timeout in seconds, and `proxy`: the model
+    keys for the attempt's model proxy, given only for a remote model in a container.
+    """
+
+    def __call__(
+        self,
+        spec: Path,
+        env: dict[str, str],
+        timeout: float,
+        *,
+        proxy: dict[str, str] | None = None,
+    ) -> RunnerExit: ...
 
 
 @dataclass(frozen=True)
@@ -106,7 +136,14 @@ def attempt_id(task: Task, at: datetime) -> str:
 
 
 def build_spec(
-    *, attempt: str, task: Task, choice: ModelChoice, today: str, mcp_url: str, next_seq: int
+    *,
+    attempt: str,
+    task: Task,
+    choice: ModelChoice,
+    today: str,
+    mcp_url: str,
+    next_seq: int,
+    model_url: str | None = None,
 ) -> dict[str, Any]:
     """The runner's input (foundry/runner/spec.ts). No secret goes in here."""
     return {
@@ -116,6 +153,8 @@ def build_spec(
         "prompt": task.prompt,
         "today": today,
         "model": choice.as_spec(),
+        # the model proxy, for a remote model in a container; null: Bitdeer with the runner's own key
+        "modelUrl": model_url,
         "mcp": {"name": task.env, "url": mcp_url},
         "tools": list(task.tools),
         "run": {"defer": task.run.defer, "maxToolRounds": task.run.max_tool_rounds},
@@ -131,14 +170,24 @@ def runner_env(
     sims_env: Path = ROOT / ".env",
     host: bool = True,
 ) -> dict[str, str]:
-    """The runner's whole environment, built from nothing (module docstring)."""
+    """The runner's whole environment, built from nothing (module docstring).
+
+    The model key only on the host: in a container the model proxy holds it (`model_keys`).
+    """
     source = os.environ if environ is None else environ
     env = {key: source[key] for key in RUNNER_ENV_KEYS if key in source} if host else {}
     env.update({k: v for k, v in source.items() if k.startswith(RUNNER_ENV_PREFIX)})
-    if choice.remote and sims_env.is_file():
-        values = dotenv_values(sims_env)
-        env.update({key: values[key] for key in MODEL_KEYS if values.get(key)})
+    if host:
+        env.update(model_keys(choice, sims_env))
     return env
+
+
+def model_keys(choice: ModelChoice, sims_env: Path = ROOT / ".env") -> dict[str, str]:
+    """The Bitdeer key (and base URL, when set) from SIMS/.env, for a remote model; else nothing."""
+    if not (choice.remote and sims_env.is_file()):
+        return {}
+    values = dotenv_values(sims_env)
+    return {key: value for key in MODEL_KEYS if (value := values.get(key))}
 
 
 def check_node(root: Path = ROOT) -> str:
@@ -155,8 +204,13 @@ def check_node(root: Path = ROOT) -> str:
     return have
 
 
-def start_node_runner(spec: Path, env: dict[str, str], timeout: float) -> RunnerExit:
-    """Runs the runner on this machine; its output goes straight to the terminal."""
+def start_node_runner(
+    spec: Path, env: dict[str, str], timeout: float, *, proxy: dict[str, str] | None = None
+) -> RunnerExit:
+    """Runs the runner on this machine; its output goes straight to the terminal.
+
+    No model proxy on the host (`proxy` is never given): the runner sends the key itself.
+    """
     started = time.monotonic()
 
     def done(code: int | None, reason: str | None) -> RunnerExit:
@@ -234,6 +288,8 @@ def run_attempt(
         spec_file = folder / "spec.json"
         # the runner's first line comes right after runner-start
         next_seq = log.next_seq + 1
+        # in a container a remote model is reached through the attempt's model proxy, which holds the key
+        proxied = place.in_container and choice.remote
         spec = build_spec(
             attempt=attempt,
             task=task,
@@ -242,6 +298,7 @@ def run_attempt(
             # the runner reaches mcp by its service name on the agent network, or by the host port
             mcp_url=doors.agent_mcp_url if place.in_container else doors.mcp_url,
             next_seq=next_seq,
+            model_url=proxy_url(attempt) if proxied else None,
         )
         spec_file.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
         started: dict[str, Any] = {
@@ -252,9 +309,13 @@ def run_attempt(
         }
         if place.in_container:
             started |= {"image": place.image, "container": container_name(attempt)}
+        if proxied:
+            started["proxy"] = {"container": proxy_name(attempt)}
         log.append("control", "runner-start", started)
         env = runner_env(choice, environ=environ, host=not place.in_container)
-        runner = start_runner(spec_file, env, timeout)
+        runner = start_runner(
+            spec_file, env, timeout, proxy=model_keys(choice) if proxied else None
+        )
         tail = log.resume()
         log.append(
             "control",

@@ -3,7 +3,8 @@
     image_tag()        sims-foundry-runner:<harness commit>-<runner code hash>[-d<harness changes>]
     ensure_image(tag)  the image's id, built first when no image has the tag
     preflight(env)     Docker answers and the env's mcp is on its agent network (else: refused, exit 1)
-    ContainerRunner    a StartRunner (src/foundry/attempt.py): `docker compose run` of the runner
+    ContainerRunner    a StartRunner (src/foundry/attempt.py): `docker compose run` of the runner,
+                       after the attempt's model proxy for a remote model
 
 The image (foundry/runner/Dockerfile) holds the harness with its Linux dependencies and the runner
 code. Its tag names what went in, so an attempt's log says which code ran: a change to the runner, its
@@ -17,10 +18,16 @@ it. Its service is defined in foundry/runner/compose.yaml, merged with the env's
 env's files do not know about the runner. That file uses no relative path: with several `-f` files,
 paths resolve from the first file's folder. Everything it needs comes in FOUNDRY_* variables.
 
-The runner's environment holds the model key (until the model proxy, 2.6) and the harness's QVAC_*
-settings, nothing else. They are named with `-e NAME` and their values passed in the compose
-process's environment, so no value shows on a command line. The env's .env, which holds the control
-token, only fills in the env's own compose file.
+The runner's environment holds the harness's QVAC_* settings, nothing else: no control token and,
+since 2.6, no model key. For a remote model control first starts the attempt's model proxy
+(foundry/runner/model-proxy.ts, the `model-proxy` service, from the same image), named
+foundry-proxy-<attempt> and so reachable by that name on the agent network; it alone gets the key,
+adds it to the runner's requests and sends them to Bitdeer. It is removed when the runner is done,
+however it ended. The agent network keeps its way out to the internet (owner, 2026-12-09).
+
+Variables are named with `-e NAME` and their values passed in the compose process's environment, so
+no value shows on a command line. The env's .env, which holds the control token, only fills in the
+env's own compose file.
 """
 
 from __future__ import annotations
@@ -36,7 +43,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from foundry.attempt import RunnerError, RunnerExit, container_name
+from foundry.attempt import RunnerError, RunnerExit, container_name, proxy_name
 from foundry.provenance import HARNESS_DIR, _git, files_hash, git_pin
 from foundry.task import ROOT
 
@@ -48,6 +55,9 @@ IMAGE_CODE = ["foundry/runner", ".nvmrc", "config/runner.json"]
 # where the attempt's folder is mounted in the runner, and so where its spec is
 ATTEMPT_MOUNT = "/attempt"
 AGENT_NETWORK = "agent"
+PROXY_SERVICE = "model-proxy"
+# how long the model proxy may take to answer its healthcheck before the attempt is INFRA
+PROXY_WAIT_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -177,6 +187,18 @@ def _container(spec: Path) -> str:
     return container_name(spec.parent.name)
 
 
+def compose_proxy_command(env: str, spec: Path, names: list[str], root: Path = ROOT) -> list[str]:
+    """`docker compose run -d` of the model proxy; `names` are the model keys, by name only.
+
+    Not --rm: when it fails to start, its output says why; control removes it either way.
+    """
+    command = ["docker", "compose", *compose_files(env, root), "run", "-d", "--no-deps"]
+    command += ["--name", proxy_name(spec.parent.name)]
+    for name in names:
+        command += ["-e", name]
+    return [*command, PROXY_SERVICE]
+
+
 def compose_run_command(env: str, spec: Path, names: list[str], root: Path = ROOT) -> list[str]:
     """`docker compose run` of the runner; `names` are the variables it gets, by name only."""
     command = ["docker", "compose", *compose_files(env, root), "run", "--rm", "-T", "--no-deps"]
@@ -204,8 +226,16 @@ class ContainerRunner:
     env: str
     image: str
     root: Path = ROOT
+    proxy_wait_s: float = PROXY_WAIT_S
 
-    def __call__(self, spec: Path, env: dict[str, str], timeout: float) -> RunnerExit:
+    def __call__(
+        self,
+        spec: Path,
+        env: dict[str, str],
+        timeout: float,
+        *,
+        proxy: dict[str, str] | None = None,
+    ) -> RunnerExit:
         started = time.monotonic()
 
         def done(code: int | None, reason: str | None) -> RunnerExit:
@@ -214,34 +244,107 @@ class ContainerRunner:
         attempt_dir = spec.parent.resolve()
         workspace = attempt_dir / "workspace"
         workspace.mkdir(exist_ok=True)
-        compose_env = _compose_env(
-            env,
-            runner_image=self.image,
-            attempt_dir=str(attempt_dir),
-            workspace_dir=str(workspace),
-            uid=str(os.getuid()),
-            gid=str(os.getgid()),
-        )
-        command = compose_run_command(self.env, spec, sorted(env), self.root)
+        # every service of the runner's compose file needs these to parse, the proxy's too
+        foundry = {
+            "runner_image": self.image,
+            "attempt_dir": str(attempt_dir),
+            "workspace_dir": str(workspace),
+            "uid": str(os.getuid()),
+            "gid": str(os.getgid()),
+        }
         try:
-            proc = subprocess.run(command, check=False, env=compose_env, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            self.stop(spec)
-            return done(None, f"runner timed out after {timeout:.0f} s and was stopped")
+            if proxy is not None:
+                problem = self.start_proxy(spec, proxy, foundry)
+                if problem:
+                    return done(None, problem)
+            command = compose_run_command(self.env, spec, sorted(env), self.root)
+            try:
+                proc = subprocess.run(
+                    command, check=False, env=_compose_env(env, **foundry), timeout=timeout
+                )
+            except subprocess.TimeoutExpired:
+                self.stop(spec)
+                return done(None, f"runner timed out after {timeout:.0f} s and was stopped")
+            except OSError as err:
+                return done(None, f"runner did not start: {err}")
+            return done(proc.returncode, None)
         except KeyboardInterrupt:
             self.stop(spec)
             return done(None, "runner stopped by Ctrl-C")
+        finally:
+            if proxy is not None:
+                self.stop_proxy(spec)
+
+    def start_proxy(self, spec: Path, keys: dict[str, str], foundry: dict[str, str]) -> str | None:
+        """Starts the attempt's model proxy and waits for its healthcheck: None, or why it did not start."""
+        name = proxy_name(spec.parent.name)
+        command = compose_proxy_command(self.env, spec, sorted(keys), self.root)
+        try:
+            proc = subprocess.run(
+                command,
+                check=False,
+                capture_output=True,
+                text=True,
+                env=_compose_env(keys, **foundry),
+            )
         except OSError as err:
-            return done(None, f"runner did not start: {err}")
-        return done(proc.returncode, None)
+            return f"model proxy did not start: {err}"
+        if proc.returncode != 0:
+            return f"model proxy did not start: {proc.stderr.strip()[-300:]}"
+        deadline = time.monotonic() + self.proxy_wait_s
+        while True:
+            state = _health(name)
+            if state == "healthy":
+                return None
+            if state in ("exited", "dead", "unhealthy", None):
+                return f"model proxy did not start ({state or 'gone'}): {_last_output(name)}"
+            if time.monotonic() >= deadline:
+                return (
+                    f"model proxy did not start (not healthy after {self.proxy_wait_s:.0f} s): "
+                    f"{_last_output(name)}"
+                )
+            time.sleep(0.25)
 
     def stop(self, spec: Path) -> None:
         """Stopping the compose client does not stop the container: remove it by name."""
-        subprocess.run(
-            ["docker", "rm", "-f", _container(spec)],
-            capture_output=True,
-            check=False,
-        )
+        _remove(_container(spec))
+
+    def stop_proxy(self, spec: Path) -> None:
+        _remove(proxy_name(spec.parent.name))
+
+
+def _remove(name: str) -> None:
+    subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+
+
+def _health(name: str) -> str | None:
+    """The container's health while it runs ("starting", "healthy", "unhealthy"), else its state
+    ("exited", "dead"); None when Docker does not know it."""
+    proc = subprocess.run(
+        [
+            "docker",
+            "inspect",
+            "--format",
+            "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}",
+            name,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    status, _, health = proc.stdout.strip().partition(" ")
+    return health if status == "running" and health else status or None
+
+
+def _last_output(name: str) -> str:
+    """The container's last lines, for the infra reason (the proxy never prints its key)."""
+    proc = subprocess.run(
+        ["docker", "logs", "--tail", "5", name], capture_output=True, text=True, check=False
+    )
+    text = " | ".join(line for line in (proc.stdout + proc.stderr).splitlines() if line.strip())
+    return text[-300:] or "no output"
 
 
 def build_command(root: Path = ROOT) -> int:

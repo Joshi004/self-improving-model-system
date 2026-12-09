@@ -14,6 +14,7 @@
 
 import { renderedTools } from '../../vendor/qvac-harness/index.ts'
 import type { ModelRoundIo, ModelRoundPort, ModelRoundRequest, ModelRoundResult } from '../../vendor/qvac-harness/index.ts'
+import type { Endpoint } from './bitdeer.ts'
 import type { RemoteModel } from './models.ts'
 
 type HarnessMessage = ModelRoundRequest['history'][number]
@@ -22,25 +23,6 @@ type Final = ModelRoundResult['final']
 type GenerationParams = NonNullable<ModelRoundRequest['generationParams']>
 
 export const MODEL_LOG_VERSION = 1
-export const BITDEER_HOST = 'api-inference.bitdeer.ai'
-
-export interface Endpoint {
-  readonly baseUrl: string
-  readonly apiKey: string
-}
-
-// The only way the real key leaves SIMS: refused for any host but Bitdeer's (model-access skill).
-export function bitdeerEndpoint(env: Readonly<Record<string, string | undefined>>): Endpoint {
-  const apiKey = env.BITDEER_API_KEY?.trim()
-  if (!apiKey) throw new Error('BITDEER_API_KEY is not set in SIMS/.env')
-  const baseUrl = (env.BITDEER_BASE_URL || `https://${BITDEER_HOST}/v1`).replace(/\/+$/, '')
-  const host = new URL(baseUrl).hostname
-  if (host !== BITDEER_HOST) {
-    throw new Error(`refusing to send the Bitdeer key to ${host}; only ${BITDEER_HOST} is allowed`)
-  }
-
-  return { baseUrl, apiKey }
-}
 
 export interface Usage {
   readonly prompt: number
@@ -370,7 +352,10 @@ async function send(
   try {
     const response = await fetch(`${endpoint.baseUrl}/chat/completions`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${endpoint.apiKey}`, 'content-type': 'application/json' },
+      // no key when the runner talks to the model proxy (phase 2.6): the proxy adds it
+      headers: endpoint.apiKey
+        ? { authorization: `Bearer ${endpoint.apiKey}`, 'content-type': 'application/json' }
+        : { 'content-type': 'application/json' },
       body: JSON.stringify(body),
       redirect: 'error',
       signal: controller.signal

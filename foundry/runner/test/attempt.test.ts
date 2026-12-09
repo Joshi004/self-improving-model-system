@@ -10,7 +10,9 @@ import { test } from 'node:test'
 import { CONTEXT_OVERFLOW_MESSAGE } from '../../../vendor/qvac-harness/index.ts'
 import type { CompletionEvent } from '../../../vendor/qvac-harness/index.ts'
 import { runAttempt } from '../attempt.ts'
+import { proxyEndpoint } from '../bitdeer.ts'
 import type { EventLine } from '../events.ts'
+import { startProxy } from '../model-proxy.ts'
 import { parseSpec } from '../spec.ts'
 import { startFake } from './fake-mcp.ts'
 import { answer, startFakeOpenai } from './fake-openai.ts'
@@ -19,7 +21,7 @@ const KEY = 'test-key-never-logged'
 
 function specFor(mcpUrl: string) {
   return parseSpec({
-    v: 2,
+    v: 3,
     attemptId: '2026-12-09T14-02-11Z_todo-001_a3f9c1',
     task: { id: 'todo/001', env: 'todo', hash: 'sha256:abc' },
     prompt: 'Mark task 1 as done.',
@@ -36,6 +38,7 @@ function specFor(mcpUrl: string) {
         budget: { requests: 10, tokens: 100000 }
       }
     },
+    modelUrl: null,
     mcp: { name: 'todo', url: mcpUrl },
     tools: ['todo__complete_task', 'todo__list_tasks'],
     run: { defer: false, maxToolRounds: 10 },
@@ -138,6 +141,56 @@ test('an attempt records every source in one log, and the model requests can be 
   }
 })
 
+// Phase 2.6: the same attempt sent straight to the model, and through the model proxy with no key in
+// the runner, records the same requests and answers. The proxy changes where the key is, nothing else.
+test('through the model proxy the log records the same requests and answers as sent directly', async () => {
+  const script = () => [
+    answer({ thinking: 'Task 1 it is.', calls: [{ id: 'c1', name: 'todo__complete_task', args: ['{"task_id": ', '1}'] }] }),
+    answer({ content: ['Task 1 ', 'is done.'] })
+  ]
+  const runOnce = async (viaProxy: boolean) => {
+    const dir = mkdtempSync(join(tmpdir(), 'sims-attempt-'))
+    const mcp = await startFake()
+    const model = await startFakeOpenai(script())
+    const proxy = viaProxy ? await startProxy({ upstream: { baseUrl: model.url, apiKey: KEY }, log: () => {} }) : undefined
+    try {
+      const logFile = join(dir, 'events.jsonl')
+      const report = await runAttempt(specFor(mcp.url), {
+        logFile,
+        endpoint: () => (proxy ? proxyEndpoint(proxy.url) : { baseUrl: model.url, apiKey: KEY })
+      })
+      assert.deepEqual(report.infraReasons, [])
+      const lines: EventLine[] = readFileSync(logFile, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+      const exchanges = lines
+        .filter((line) => line.source === 'model')
+        .map((line) => {
+          const { request, response, error, kind, round } = line.data as Record<string, unknown>
+          return { request, response, error, kind, round }
+        })
+      return { exchanges, received: model.requests }
+    } finally {
+      await proxy?.close()
+      await mcp.close()
+      await model.close()
+      rmSync(dir, { recursive: true })
+    }
+  }
+
+  const direct = await runOnce(false)
+  const proxied = await runOnce(true)
+  assert.equal(proxied.exchanges.length, 2)
+  assert.deepEqual(proxied.exchanges, direct.exchanges)
+  assert.deepEqual(
+    proxied.received.map((r) => r.body),
+    direct.received.map((r) => r.body)
+  )
+  // the model server got the key from the proxy, as it did from the runner before
+  assert.ok(proxied.received.every((r) => r.authorization === `Bearer ${KEY}`))
+})
+
 test('a model that cannot be reached is an infra reason, and the report is still the last line', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sims-attempt-'))
   const mcp = await startFake()
@@ -196,7 +249,7 @@ function inferenceCall(round: number, names: string[]): CompletionEvent {
 const LOCAL = { name: 'local', source: '--model', entry: { type: 'local', id: 'Qwen3.5-2B-Q4_K_M' } }
 
 function localSpec(mcpUrl: string) {
-  return parseSpec({ ...JSON.parse(JSON.stringify(specFor(mcpUrl))), v: 2, model: LOCAL })
+  return parseSpec({ ...JSON.parse(JSON.stringify(specFor(mcpUrl))), v: 3, model: LOCAL })
 }
 
 function readLines(logFile: string): EventLine[] {

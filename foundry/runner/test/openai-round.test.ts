@@ -4,7 +4,8 @@ import { Harness } from '../../../vendor/qvac-harness/index.ts'
 import type { ModelRoundIo, ModelRoundRequest, ToolDefinition } from '../../../vendor/qvac-harness/index.ts'
 import { frozenClock } from '../clock.ts'
 import type { RemoteModel } from '../models.ts'
-import { bitdeerEndpoint, openaiRound, type ModelLine } from '../openai-round.ts'
+import { bitdeerEndpoint, proxyEndpoint } from '../bitdeer.ts'
+import { openaiRound, type ModelLine } from '../openai-round.ts'
 import { answer, startFakeOpenai, type Answer } from './fake-openai.ts'
 
 const KEY = 'test-key-never-logged'
@@ -234,6 +235,23 @@ test('the real endpoint refuses any host but Bitdeer, and a missing key', () => 
   assert.throws(() => bitdeerEndpoint({ BITDEER_API_KEY: 'k', BITDEER_BASE_URL: 'https://evil.example/v1' }), /refusing to send the Bitdeer key to evil.example/)
   assert.throws(() => bitdeerEndpoint({ BITDEER_API_KEY: ' ' }), /BITDEER_API_KEY is not set/)
   assert.deepEqual(bitdeerEndpoint({ BITDEER_API_KEY: 'k' }), { baseUrl: 'https://api-inference.bitdeer.ai/v1', apiKey: 'k' })
+})
+
+test('through the model proxy no authorization header is sent: the proxy adds the key', async () => {
+  const fake = await startFakeOpenai([answer({ content: ['ok'] })])
+  try {
+    const round = openaiRound(model, {
+      endpoint: proxyEndpoint(`${fake.url}/`),
+      log: { attempt: 'a1', write: () => {} },
+      backoffMs: 1,
+      timeoutMs: 5_000
+    })
+    await round.port(request(), io())
+    assert.equal(fake.requests.length, 1)
+    assert.equal(fake.requests[0]!.authorization, undefined)
+  } finally {
+    await fake.close()
+  }
 })
 
 test('end to end through the harness: a tool call, its result, then the answer, stamped with the world date', async () => {

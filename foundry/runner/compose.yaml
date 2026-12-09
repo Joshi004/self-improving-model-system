@@ -10,8 +10,19 @@
 #   FOUNDRY_WORKSPACE_DIR    runs/<attempt>/workspace/, empty (where file tasks will work, later)
 #   FOUNDRY_UID, FOUNDRY_GID control's user, so what the runner writes is the user's own
 #
-# The runner is on the agent network only: mcp is the one service it can reach there. The network is
-# not internal until the model proxy (2.6), as the runner calls the model API itself.
+# The runner is on the agent network only: mcp and the attempt's model proxy are the services it can
+# reach there. The network keeps its way out to the internet (owner, 2026-12-09), so web tools can be
+# offered later without changes. The host gateway, and with it the app's published ports, comes with
+# that way out; closing it is a must-fix before the first terminal (exec) task.
+#
+# The model proxy (2.6) holds the Bitdeer key, so the runner does not. For a remote model control
+# starts one per attempt before the runner and removes it after:
+#
+#   docker compose -f envs/<env>/compose.yaml -f foundry/runner/compose.yaml \
+#     run -d --no-deps --name foundry-proxy-<attempt> -e BITDEER_API_KEY [-e BITDEER_BASE_URL] model-proxy
+#
+# The runner reaches it as http://foundry-proxy-<attempt>:8080/v1 (spec.json's modelUrl). Same image,
+# another entrypoint (foundry/runner/model-proxy.ts). It mounts nothing.
 
 services:
   runner:
@@ -28,3 +39,27 @@ services:
     volumes:
       - ${FOUNDRY_ATTEMPT_DIR:?}:/attempt
       - ${FOUNDRY_WORKSPACE_DIR:?}:/workspace
+
+  model-proxy:
+    image: ${FOUNDRY_RUNNER_IMAGE:?run through uv run foundry run}
+    profiles: [runner]
+    networks: [agent]
+    entrypoint: ["node", "foundry/runner/model-proxy.ts"]
+    user: "${FOUNDRY_UID:?}:${FOUNDRY_GID:?}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      HOME: /tmp/home
+    # control waits for healthy before it starts the runner (src/foundry/container.py)
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 250ms

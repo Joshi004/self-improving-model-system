@@ -80,8 +80,10 @@ Three rules shape this layout:
 1. **The agent and the environment are separate.** The harness runs in its own container (since Phase 2.5), on a
    network where the only app service is MCP: it cannot reach the backend, the database or the control door. The
    agent can only use the MCP tools. Reset and verify go through a different, token-protected door that only
-   control holds. (Until the model proxy, 2.6, the runner's network also reaches the internet and the Mac's
-   published ports; the control door still needs the token.)
+   control holds. The runner holds no model key either (since 2.6): a small model proxy, one per attempt, holds it
+   and forwards the runner's model requests to Bitdeer. The runner's network does reach the internet (decided on
+   2026-12-09, so web tools can come later), and with it the Mac's published ports; the control door still needs
+   the token, and closing that way to the host is a must-fix before the first terminal (`exec`) task.
 2. **The verifier checks the database, not the model's words.** A model that says "done" but didn't change the
    right rows fails.
 3. **Everything happens inside qvac-harness**, at a pinned version, with the student's window. That way the

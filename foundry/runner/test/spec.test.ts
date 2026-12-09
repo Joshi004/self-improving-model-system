@@ -11,12 +11,13 @@ const remoteEntry = {
   budget: { requests: 60, tokens: 1500000 }
 }
 const good = {
-  v: 2,
+  v: 3,
   attemptId: '2026-12-09T14-02-11Z_todo-001_a3f9c1',
   task: { id: 'todo/001', env: 'todo', hash: 'sha256:abc' },
   prompt: 'Mark every overdue task in my Home list as done.',
   today: '2026-12-03',
   model: { name: 'glm-5.3-flash', source: 'config', entry: remoteEntry },
+  modelUrl: null,
   mcp: { name: 'todo', url: 'http://localhost:8100/mcp' },
   tools: ['todo__list_tasks', 'todo__complete_task'],
   run: { defer: true, maxToolRounds: 10 },
@@ -40,6 +41,7 @@ test('a spec written by control parses, with its model resolved', () => {
 
 test('a local model needs no budget', () => {
   const spec = parseSpec({ ...good, model: { name: 'local', source: '--model', entry: { type: 'local', id: 'Qwen3.5-2B-Q4_K_M' } } })
+  assert.equal(spec.modelUrl, null)
   assert.deepEqual(spec.model, { name: 'local', source: '--model', type: 'local', local: { id: 'Qwen3.5-2B-Q4_K_M' } })
 })
 
@@ -51,7 +53,19 @@ test('a missing or unknown field is refused, and named', () => {
 })
 
 test('another spec version is refused', () => {
-  assert.throws(() => parseSpec({ ...good, v: 1 }), /spec\.v: this runner reads version 2, got 1/)
+  assert.throws(() => parseSpec({ ...good, v: 2 }), /spec\.v: this runner reads version 3, got 2/)
+})
+
+test('a remote model in a container is sent through the model proxy: modelUrl, plain http, no key', () => {
+  const spec = parseSpec({ ...good, modelUrl: 'http://foundry-proxy-a1:8080/v1' })
+  assert.equal(spec.modelUrl, 'http://foundry-proxy-a1:8080/v1')
+  assert.equal(parseSpec(good).modelUrl, null)
+  assert.throws(() => parseSpec(without('modelUrl')), /spec\.modelUrl: missing/)
+  assert.throws(() => parseSpec({ ...good, modelUrl: '' }), /spec\.modelUrl must be a non-empty string/)
+  assert.throws(() => parseSpec({ ...good, modelUrl: 'not a url' }), /spec\.modelUrl: not a URL/)
+  assert.throws(() => parseSpec({ ...good, modelUrl: 'https://api-inference.bitdeer.ai/v1' }), /spec\.modelUrl: the model proxy is plain http/)
+  const local = { name: 'local', source: '--model', entry: { type: 'local', id: 'Qwen3.5-2B-Q4_K_M' } }
+  assert.throws(() => parseSpec({ ...good, model: local, modelUrl: 'http://p:8080/v1' }), /spec\.modelUrl must be null for a local model/)
 })
 
 test('bad values are refused', () => {

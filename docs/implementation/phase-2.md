@@ -41,7 +41,7 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | 2.3 | The event log: one `events.jsonl` per attempt | ✅ |
 | 2.4 | Runner guards: tool allowlist, local-model INFRA, harness version check | ✅ |
 | 2.5 | The runner in a container, on its own network | ✅ |
-| 2.6 | Model proxy: the runner holds no key and has no internet | ⬜ |
+| 2.6 | Model proxy: the runner holds no key | ✅ |
 | 2.7 | Terminal reader: `uv run foundry show <attempt>` | ⬜ |
 | 2.8 | Close Phase 2: verifier sign-off, docs, delete this file | ⬜ |
 
@@ -87,8 +87,9 @@ Why it is shaped like this:
   files, office) act on the machine the harness runs on. Running the runner in a container means that machine is a
   throwaway Linux container, not your Mac. Phase 2 offers only MCP tools; the container is built now so the other
   doors can be added later without rework.
-- **The runner holds no secrets.** Reset and verify need the control token, so they live in control. With 2.6, the
-  model key moves out of the runner too.
+- **The runner holds no secrets.** Reset and verify need the control token, so they live in control. Since 2.6 the
+  model key is held by a model proxy, one per attempt, and not by the runner. The runner's network keeps its way
+  out to the internet (owner, 2026-12-09), so web tools can come later without rework.
 - **Everything is recorded once, raw, and converted later.** The event log is the single source of truth. The
   trajectory you read, training examples (Phase 7), and statistics are all converters over it.
 - **Portable.** Control is Python with uv; the runner is a container image. The same files run on a Linux server.
@@ -97,7 +98,10 @@ Out of scope for Phase 2 (where they go instead):
 - one fresh app stack per attempt, parallel attempts, a cancelled run stopped before verify → Phase 3;
 - the HTML reader inside a Foundry UI → after Phase 2 (Phase 3 hand review is the first user);
 - browser door (UI clicks), terminal (`exec`) tasks, office tasks → the phases that add those task types (Phase 5 or
-  a new phase); the container and networks from 2.5 are built to take them;
+  a new phase); the container and networks from 2.5 are built to take them. **Before the first terminal task**, the
+  runner's way to the host gateway (the app's published ports, 2.5 and 2.6) must be closed;
+- web tools (`web_search`, `web_fetch`) → when a task type needs them; the internet is open, but live results
+  change from day to day, so whether training tasks use the live web or a frozen copy is decided then;
 - the platform line (see *Open research*).
 
 ---
@@ -483,26 +487,90 @@ Changes from the plan:
 
 ---
 
-## 2.6 Model proxy ⬜
+## 2.6 Model proxy ✅
 
-**Goal:** the runner holds no secret and has no internet. This matters most once the model gets a terminal: a
-command run by the model cannot then send anything out.
+**Goal:** the runner holds no secret. The model key sits in a small proxy instead, so a command the model may one
+day run in the runner's container finds no key to read. The internet stays open (owner, 2026-12-09).
 
 **Builds:**
-- A small proxy service (in the runner's compose file) that holds the model API key and forwards requests to one
-  host only (`api-inference.bitdeer.ai`). The runner sends model requests to the proxy without a key.
-- The agent network becomes internal (no internet). The proxy is the only service on it with a way out.
+- A model proxy (`foundry/runner/model-proxy.ts`, the `model-proxy` service in the runner's compose file, the same
+  image). It holds the Bitdeer key, forwards `POST /v1/chat/completions` to Bitdeer only, and streams the answer
+  back unchanged. The runner sends its model requests there without a key.
+- One proxy per attempt, started by control before the runner and removed after it, however the runner ended. Only
+  for a remote model in a container: `--host` runs keep the key on the host, and local models need no proxy.
 - The model log is unchanged: the runner still records each request and answer as it sends and receives them.
+- The agent network stays open to the internet.
 
-**Decide first:** whether to do this in Phase 2 (proposed) or only before the first `exec` task. Skipping it is
-safe while only MCP tools are offered.
+**Decide first:** settled with you on 2026-12-09:
+- do it in Phase 2;
+- the key moves, and the internet stays open, so web tools can come later. The original goal of no internet is
+  dropped;
+- the host gateway stays open and is recorded. On Docker Desktop the runner reaches the Mac's published ports
+  through `host.docker.internal`. With only MCP tools the model cannot use it; closing it is a must-fix before the
+  first terminal task.
 
-**Check:** a test from inside the runner container that reaching the internet directly fails; a run still PASSes;
-the runner's environment carries no model key; the host-gateway probe in `tests/test_runner_isolation.py`
-(`host.docker.internal` and the gateway address on the published ports) becomes a must-fail (2.5 found all four
-ports open through `host.docker.internal`).
+**Check:**
+- a run still PASSes through the proxy;
+- the runner's environment carries no model key, and the key is in no file of the attempt;
+- the proxy is gone after a normal run and after a timeout;
+- a test shows that the requests and answers logged through the proxy equal those sent directly;
+- the host-gateway probe stays print-only.
 
-**Result:** —
+**Result:** closed 2026-12-09 by Claude (check passed). Built:
+- Runner:
+  - `foundry/runner/bitdeer.ts`: `BITDEER_HOST`, `bitdeerEndpoint` (moved from `openai-round.ts`) and
+    `proxyEndpoint`. It imports nothing from the harness, so the proxy does not load it.
+  - `foundry/runner/model-proxy.ts`:
+    - `startProxy({ upstream, port })`; as a command it reads the key with `bitdeerEndpoint`;
+    - only `POST /v1/chat/completions` is forwarded, plus `GET /health`; everything else gets 404/405;
+    - of the client's headers only `content-type` is passed on, and the key is added;
+    - the answer streams through piece by piece, with Bitdeer's status, so 429/5xx keep their meaning for the
+      runner's retries;
+    - no upstream gives 502, and the runner leaving aborts the upstream request;
+    - one log line per request (method, path, status, ms, bytes), never a body or the key.
+  - `openai-round.ts` sends no `authorization` header when the endpoint has no key.
+  - `spec.json` is version 3, with `modelUrl`: the proxy's URL, or null (host, local model).
+  - `run.ts` picks the proxy when `modelUrl` is set.
+- Control:
+  - `attempt.py`: `proxy_name`, `proxy_url`, `model_keys`. `runner_env` gives the key only to a host runner, and
+    `StartRunner` gains a `proxy` argument (the keys).
+  - `runner-start` carries `proxy: {container}`; the schema only gains the field.
+  - `container.py`: `ContainerRunner` starts the proxy (`docker compose run -d --no-deps --name
+    foundry-proxy-<attempt> -e BITDEER_API_KEY … model-proxy`, values only in compose's environment) and waits up
+    to 30 s for Docker's healthcheck. A failure is INFRA with the proxy's last output, and the runner is not
+    started. The proxy is removed in a `finally`, after a normal exit, a timeout or Ctrl-C.
+- `foundry/runner/compose.yaml`: the `model-proxy` service (agent network, read-only root, healthcheck), and a
+  header saying why the network stays open.
+- Tests:
+  - `foundry/runner/test/model-proxy.test.ts` (8);
+  - `attempt.test.ts`: an attempt sent directly and through the proxy logs equal requests and answers;
+  - `spec.test.ts`, `openai-round.test.ts`;
+  - `tests/test_runner_container.py`: the proxy's command and environment, unhealthy, never healthy, compose
+    failure, removal after a timeout and Ctrl-C;
+  - `tests/test_foundry_run.py`: `modelUrl`, keys to the proxy only, none for a local model;
+  - `tests/test_runner_isolation.py`: no key in the runner, and a real proxy reached from a runner container
+    (health 200, `/v1/models` 404, then removed).
+  Counts: 74 runner tests (on the Mac and in the image); 277 Python tests passed, 20 skipped (the harness's
+  bench).
+
+Check:
+- PASS on `glm-5.3-flash` through the proxy (`2026-12-09T12-55-05Z_todo-001_a1cd40`):
+  - `toolsHash` `sha256:4b9100c3…` as before;
+  - `modelUrl` `http://foundry-proxy-<attempt>:8080/v1`, and `runner-start` names the proxy;
+  - the log validates (55 lines);
+  - the key is in none of the attempt's files, and no runner or proxy container is left.
+- `--host` PASSes (`2026-12-09T12-55-20Z_todo-001_6f91ae`, `modelUrl` null).
+- `--timeout 3` gives INFRA with a valid log, and no container is left (`2026-12-09T12-55-27Z_todo-001_481ff3`).
+- Local Qwen with `--host`: FAIL with no infra reason (`2026-12-09T12-55-38Z_todo-001_82b51a`). This is the 2B
+  model, as in 2.4; the proxy path is not involved.
+- The host gateway, printed: `host.docker.internal` reaches 3100, 8180, 8100 and 9100, and the bridge gateway
+  refuses them, as in 2.5.
+
+Changes from the plan:
+- The internet stays open, and the host-gateway probe stays print-only (owner).
+- One proxy per attempt, from the runner's image.
+- `bitdeer.ts` split out of `openai-round.ts`.
+- `spec.json` v3.
 
 ---
 
@@ -536,7 +604,9 @@ raw files. This is docs/03's done-when for Phase 2.
   replaced by your sign-off and the date.
 - `docs/00-project-overview.md`: how to run an attempt and read it, the event log, Foundry's two parts.
 - `docs/03-trajectory-framework-plan.md`: Phase 2 marked done with what was built and what changed; anything
-  carried forward added to the later phases.
+  carried forward added to the later phases. From 2.6, this includes:
+  - closing the runner's way to the host gateway before the first terminal task;
+  - the live-or-frozen web question for web tools.
 - Memory and `CLAUDE.md` pointers to this file removed.
 - **This file is deleted.**
 
@@ -574,3 +644,5 @@ controls. Questions:
 | 2026-12-09 | 2.4 closed by Claude. Changes from the plan: the harness check warns instead of refusing; the allowlist is checked on every model request and on every `inference-call` event; the env's tools are compared with the task's by name at bridge setup |
 | 2026-12-09 | 2.5 decisions (owner): the host gateway is probed and recorded in 2.5 and closed in 2.6, whose check asserts it; no source mount for development: `foundry run` builds the image when its tag is missing; `--model local` without `--host` is refused |
 | 2026-12-09 | 2.5 closed by Claude. Changes from the plan: no dev mount; `foundry build`; the image copies the harness working tree and its tag marks local changes; the platform is in the runner's `start` line; the host gateway reaches the published ports until 2.6 |
+| 2026-12-09 | 2.6 decisions (owner): do it in Phase 2; the key moves to a proxy but the internet stays open (web tools later); the host gateway stays open, recorded, and is closed before the first terminal task |
+| 2026-12-09 | 2.6 closed by Claude. Changes from the plan: internet open and host-gateway probe print-only (owner); one proxy per attempt from the runner image; `bitdeer.ts` split out; `spec.json` v3 with `modelUrl` |

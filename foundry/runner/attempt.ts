@@ -20,11 +20,12 @@
 
 import { Harness, renderedTools } from '../../vendor/qvac-harness/index.ts'
 import type { CompletionEvent, ModelRoundPort } from '../../vendor/qvac-harness/index.ts'
+import type { Endpoint } from './bitdeer.ts'
 import { createBridge, type BridgeReport } from './bridge.ts'
 import { frozenClock, localIso, type FrozenClock } from './clock.ts'
 import { openEventLog, type EventLog, type Source } from './events.ts'
 import { harnessErrorReason, toolGuard } from './guards.ts'
-import { openaiRound, type Endpoint, type ModelReport, type RemoteRound } from './openai-round.ts'
+import { openaiRound, type ModelReport, type RemoteRound } from './openai-round.ts'
 import { SPEC_VERSION, type Spec } from './spec.ts'
 
 export interface RunnerReport {

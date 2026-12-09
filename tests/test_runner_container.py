@@ -1,8 +1,8 @@
 """The runner in a container, as control starts it (src/foundry/container.py): no Docker needed.
 
 The image's tag, the `docker compose run` command and its environment, stopping a timed-out
-container, and the compose files' shape. The probes from inside a real container are in
-tests/test_runner_isolation.py.
+container, the model proxy's start, wait and removal (2.6), and the compose files' shape. The probes
+from inside a real container are in tests/test_runner_isolation.py.
 """
 
 from __future__ import annotations
@@ -88,8 +88,14 @@ def test_a_dirty_harness_gets_its_changes_in_the_tag(trees: tuple[Path, Path]) -
     assert container.image_tag(root, harness) not in (clean, dirty)
 
 
+ATTEMPT = "2026-12-09T10-00-00Z_todo-001_abcdef"
+RUNNER = f"foundry-runner-{ATTEMPT}"
+PROXY = f"foundry-proxy-{ATTEMPT}"
+KEYS = {"BITDEER_API_KEY": "key123"}
+
+
 def test_the_compose_command_names_the_runners_variables_without_values(tmp_path: Path) -> None:
-    spec = tmp_path / "2026-12-09T10-00-00Z_todo-001_abcdef" / "spec.json"
+    spec = tmp_path / ATTEMPT / "spec.json"
     command = container.compose_run_command("todo", spec, ["BITDEER_API_KEY", "QVAC_X"])
     assert command[:2] == ["docker", "compose"]
     assert command[2:6] == [
@@ -105,31 +111,66 @@ def test_the_compose_command_names_the_runners_variables_without_values(tmp_path
 
 
 class FakeDocker:
-    """Stands in for subprocess.run in foundry.container: records each command and its env."""
+    """Stands in for subprocess.run in foundry.container: records each command and its env.
 
-    def __init__(self, timeout_on_run: bool = False, code: int = 0) -> None:
+    `inspect` answers with the proxy's states in turn (the last one repeats), `logs` with `logs`.
+    """
+
+    def __init__(
+        self,
+        timeout_on_run: bool = False,
+        code: int = 0,
+        proxy_code: int = 0,
+        states: tuple[str, ...] = ("running starting", "running healthy"),
+        logs: str = "",
+        interrupt_on_run: bool = False,
+    ) -> None:
         self.calls: list[tuple[list[str], dict[str, str] | None]] = []
         self.timeout_on_run = timeout_on_run
+        self.interrupt_on_run = interrupt_on_run
         self.code = code
+        self.proxy_code = proxy_code
+        self.states = list(states)
+        self.logs = logs
 
     def __call__(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         self.calls.append((command, kwargs.get("env")))
-        if self.timeout_on_run and "run" in command:
+        if command[1] == "inspect":
+            state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+            return subprocess.CompletedProcess(command, 0 if state else 1, state, "")
+        if command[1] == "logs":
+            return subprocess.CompletedProcess(command, 0, self.logs, "")
+        if command[-1] == "model-proxy":
+            return subprocess.CompletedProcess(command, self.proxy_code, "id\n", "proxy err")
+        if "run" in command and self.timeout_on_run:
             raise subprocess.TimeoutExpired(command, kwargs.get("timeout") or 0)
+        if "run" in command and self.interrupt_on_run:
+            raise KeyboardInterrupt
         return subprocess.CompletedProcess(command, self.code, "", "")
+
+    def commands(self) -> list[list[str]]:
+        return [command for command, _env in self.calls]
+
+    def runs(self) -> list[tuple[list[str], dict[str, str] | None]]:
+        return [(command, env) for command, env in self.calls if "run" in command]
 
 
 def start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    docker: FakeDocker,
+    proxy: dict[str, str] | None = None,
+    wait_s: float = 5.0,
 ) -> tuple[RunnerExit, Path]:
     monkeypatch.setenv("SIMS_CONTROL_TOKEN", TOKEN)  # as if the user's shell held it
     monkeypatch.setattr(container.subprocess, "run", docker)
-    spec = tmp_path / "runs" / "2026-12-09T10-00-00Z_todo-001_abcdef" / "spec.json"
+    monkeypatch.setattr(container.time, "sleep", lambda _s: None)
+    spec = tmp_path / "runs" / ATTEMPT / "spec.json"
     spec.parent.mkdir(parents=True)
     spec.write_text("{}")
-    runner = container.ContainerRunner("todo", "sims-foundry-runner:abc-def")
-    env = {"BITDEER_API_KEY": "key123", "QVAC_LLM_VERBOSITY": "0"}
-    return runner(spec, env, 5.0), spec
+    runner = container.ContainerRunner("todo", "sims-foundry-runner:abc-def", proxy_wait_s=wait_s)
+    env = {"QVAC_LLM_VERBOSITY": "0"}
+    return runner(spec, env, 5.0, proxy=proxy), spec
 
 
 def test_the_container_runner_passes_values_in_the_environment_only(
@@ -140,13 +181,10 @@ def test_the_container_runner_passes_values_in_the_environment_only(
     assert (result.exit_code, result.reason) == (0, None)
     [(command, env)] = docker.calls
     assert env is not None
-    assert "key123" not in " ".join(command) and TOKEN not in " ".join(command)
+    assert TOKEN not in " ".join(command)
     assert "SIMS_CONTROL_TOKEN" not in command, "never named for the runner"
-    assert [command[i + 1] for i, a in enumerate(command) if a == "-e"] == [
-        "BITDEER_API_KEY",
-        "QVAC_LLM_VERBOSITY",
-    ]
-    assert env["BITDEER_API_KEY"] == "key123"
+    assert [command[i + 1] for i, a in enumerate(command) if a == "-e"] == ["QVAC_LLM_VERBOSITY"]
+    assert env["QVAC_LLM_VERBOSITY"] == "0"
     assert env["FOUNDRY_RUNNER_IMAGE"] == "sims-foundry-runner:abc-def"
     assert env["FOUNDRY_ATTEMPT_DIR"] == str(spec.parent.resolve())
     assert env["FOUNDRY_WORKSPACE_DIR"] == str(spec.parent.resolve() / "workspace")
@@ -161,17 +199,101 @@ def test_a_timed_out_container_is_removed_by_name(
     result, _spec = start(tmp_path, monkeypatch, docker)
     assert result.exit_code is None
     assert result.reason == "runner timed out after 5 s and was stopped"
-    assert docker.calls[-1][0] == [
-        "docker",
-        "rm",
-        "-f",
-        "foundry-runner-2026-12-09T10-00-00Z_todo-001_abcdef",
-    ]
+    assert docker.calls[-1][0] == ["docker", "rm", "-f", RUNNER]
 
 
 def test_a_runner_exit_code_comes_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result, _spec = start(tmp_path, monkeypatch, FakeDocker(code=1))
     assert (result.exit_code, result.reason) == (1, None)
+
+
+# --- the model proxy (phase 2.6) ----------------------------------------------------------------
+
+
+def test_the_proxy_gets_the_key_the_runner_does_not_and_it_is_removed_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker = FakeDocker(code=0)
+    result, _spec = start(tmp_path, monkeypatch, docker, proxy=KEYS)
+    assert (result.exit_code, result.reason) == (0, None)
+    (proxy_cmd, proxy_env), (runner_cmd, runner_env) = docker.runs()
+    assert proxy_cmd[:6] == ["docker", "compose", *container.compose_files("todo")]
+    assert proxy_cmd[6:] == [
+        "run",
+        "-d",
+        "--no-deps",
+        "--name",
+        PROXY,
+        "-e",
+        "BITDEER_API_KEY",
+        "model-proxy",
+    ]
+    # the value only in the proxy's compose environment, never on a command line
+    assert proxy_env is not None and proxy_env["BITDEER_API_KEY"] == "key123"
+    assert all("key123" not in " ".join(command) for command in docker.commands())
+    # the runner: started after the proxy is healthy, and not given the key
+    assert runner_cmd[-2:] == ["runner", "/attempt/spec.json"]
+    assert "BITDEER_API_KEY" not in runner_cmd
+    assert runner_env is not None and runner_env.get("BITDEER_API_KEY") != "key123"
+    commands = docker.commands()
+    inspects = [i for i, c in enumerate(commands) if c[1] == "inspect"]
+    assert inspects and max(inspects) < commands.index(runner_cmd), "healthy before the runner"
+    assert commands[-1] == ["docker", "rm", "-f", PROXY]
+
+
+def test_an_unhealthy_proxy_is_infra_and_no_runner_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker = FakeDocker(
+        states=("exited",), logs="model proxy: BITDEER_API_KEY is not set in SIMS/.env"
+    )
+    result, _spec = start(tmp_path, monkeypatch, docker, proxy={})
+    assert result.exit_code is None
+    assert result.reason == (
+        "model proxy did not start (exited): model proxy: BITDEER_API_KEY is not set in SIMS/.env"
+    )
+    assert [c for c, _e in docker.runs() if "runner" in c] == []
+    assert docker.commands()[-1] == ["docker", "rm", "-f", PROXY]
+
+
+def test_a_proxy_that_never_gets_healthy_is_given_up_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = iter(range(1000))
+    monkeypatch.setattr(container.time, "monotonic", lambda: float(next(clock)))
+    docker = FakeDocker(states=("running starting",))
+    result, _spec = start(tmp_path, monkeypatch, docker, proxy=KEYS, wait_s=5.0)
+    assert result.reason is not None
+    assert result.reason.startswith("model proxy did not start (not healthy after 5 s)")
+    assert [c for c, _e in docker.runs() if "runner" in c] == []
+    assert docker.commands()[-1] == ["docker", "rm", "-f", PROXY]
+
+
+def test_a_proxy_compose_failure_is_infra(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    docker = FakeDocker(proxy_code=1)
+    result, _spec = start(tmp_path, monkeypatch, docker, proxy=KEYS)
+    assert result.reason == "model proxy did not start: proxy err"
+    assert docker.commands()[-1] == ["docker", "rm", "-f", PROXY]
+
+
+@pytest.mark.parametrize("how", ["timeout", "ctrl-c"])
+def test_the_proxy_is_removed_when_the_runner_is_stopped(
+    how: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker = FakeDocker(timeout_on_run=how == "timeout", interrupt_on_run=how == "ctrl-c")
+    result, _spec = start(tmp_path, monkeypatch, docker, proxy=KEYS)
+    assert result.exit_code is None
+    commands = docker.commands()
+    assert ["docker", "rm", "-f", RUNNER] in commands
+    assert commands[-1] == ["docker", "rm", "-f", PROXY]
+
+
+def test_no_proxy_without_model_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    docker = FakeDocker()
+    start(tmp_path, monkeypatch, docker, proxy=None)
+    assert all(
+        "model-proxy" not in command and PROXY not in command for command in docker.commands()
+    )
 
 
 # --- the files ----------------------------------------------------------------------------------

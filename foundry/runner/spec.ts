@@ -3,15 +3,19 @@
 // It holds everything one attempt needs and no secret: the task's prompt and tools, the world's date,
 // the model entry control chose, the MCP URL to reach, and where the runner's lines start in the
 // attempt's event log (foundry/runner/events.ts). The runner never reads task.yaml or
-// config/runner.json itself; control resolved both. The model key arrives as BITDEER_API_KEY in the
-// environment until the model proxy (phase 2.6).
+// config/runner.json itself; control resolved both.
+//
+// `modelUrl` says where a remote model's requests go. In a container it is the attempt's model proxy
+// (foundry/runner/model-proxy.ts), which holds the key, so the runner has none (phase 2.6). Null on
+// the host, where the runner sends to Bitdeer with BITDEER_API_KEY from its environment, and for a
+// local model.
 
 import { readFileSync } from 'node:fs'
 import { parseEntry, type SelectedModel } from './models.ts'
 
-export const SPEC_VERSION = 2
+export const SPEC_VERSION = 3
 
-const FIELDS = ['v', 'attemptId', 'task', 'prompt', 'today', 'model', 'mcp', 'tools', 'run', 'log'] as const
+const FIELDS = ['v', 'attemptId', 'task', 'prompt', 'today', 'model', 'modelUrl', 'mcp', 'tools', 'run', 'log'] as const
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const SOURCES = new Set(['config', '--model'])
 
@@ -23,6 +27,8 @@ export interface Spec {
   // the world's date, YYYY-MM-DD (GET /meta/today, read by control)
   readonly today: string
   readonly model: SelectedModel
+  // the model proxy's base URL (.../v1), or null: send to Bitdeer with the key from the environment
+  readonly modelUrl: string | null
   // the env's MCP door: the bridge's name for the tools (`<name>__<tool>`) and the only URL it reaches
   readonly mcp: { readonly name: string; readonly url: string }
   // the task's allowlist (task.yaml `tools`)
@@ -55,6 +61,19 @@ export function parseSpec(raw: unknown): Spec {
     throw new Error(`spec.today: expected YYYY-MM-DD, got ${JSON.stringify(today)}`)
   }
 
+  const model = parseModel(top.model)
+  const modelUrl = top.modelUrl === null ? null : text(top.modelUrl, 'spec.modelUrl')
+  if (modelUrl !== null) {
+    if (model.type !== 'remote') throw new Error('spec.modelUrl must be null for a local model')
+    let protocol: string
+    try {
+      protocol = new URL(modelUrl).protocol
+    } catch {
+      throw new Error(`spec.modelUrl: not a URL: ${JSON.stringify(modelUrl)}`)
+    }
+    if (protocol !== 'http:') throw new Error(`spec.modelUrl: the model proxy is plain http, got ${JSON.stringify(modelUrl)}`)
+  }
+
   const mcp = fields(top.mcp, ['name', 'url'] as const, 'spec.mcp')
   const url = text(mcp.url, 'spec.mcp.url')
   try {
@@ -85,7 +104,8 @@ export function parseSpec(raw: unknown): Spec {
     task: { id: text(task.id, 'spec.task.id'), env: text(task.env, 'spec.task.env'), hash: text(task.hash, 'spec.task.hash') },
     prompt: text(top.prompt, 'spec.prompt'),
     today,
-    model: parseModel(top.model),
+    model,
+    modelUrl,
     mcp: { name: text(mcp.name, 'spec.mcp.name'), url },
     tools,
     run: { defer: run.defer, maxToolRounds: run.maxToolRounds },

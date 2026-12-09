@@ -5,9 +5,13 @@ with its agent network (cd envs/todo && docker compose up -d); skipped otherwise
 container started the way control starts the runner (src/foundry/container.py), with node or env as
 its command instead of the runner.
 
+Since 2.6 the runner holds no model key: a real model proxy is started the way control starts it, and
+the runner reaches its health door but not much else of it.
+
 The host gateway (the Mac or the server, through which the app's published ports answer) is probed
-and printed but not asserted: the agent network still has a way out until the model proxy closes it
-(2.6), whose check makes it a must-fail. Run with `-s` to see it.
+and printed but not asserted. The agent network keeps its way out to the internet (owner,
+2026-12-09), and with it the host gateway; closing it is a must-fix before the first terminal (exec)
+task. Run with `-s` to see it.
 """
 
 from __future__ import annotations
@@ -137,8 +141,60 @@ def test_the_runners_environment_holds_no_control_token(tmp_path: Path) -> None:
     assert "HOME=/tmp/home" in seen
 
 
+# GET each URL from the runner: its status, or the error's code
+FETCH = r"""
+const urls = JSON.parse(process.argv[1])
+const get = (url) => fetch(url, { signal: AbortSignal.timeout(3000) })
+  .then((r) => [url, r.status], (err) => [url, err.cause?.code || err.name])
+Promise.all(urls.map(get)).then((results) => console.log(JSON.stringify(Object.fromEntries(results))))
+"""
+
+
+def test_the_runners_environment_holds_no_model_key(tmp_path: Path) -> None:
+    # the runner is started with its own variables named, and the key is not among them (2.6)
+    seen = in_runner(tmp_path, "env")
+    assert "BITDEER_API_KEY" not in seen
+    key = (dotenv_values(ROOT / ".env").get("BITDEER_API_KEY") or "").strip()
+    if key:
+        assert key not in seen
+
+
+def test_the_runner_reaches_its_model_proxy_which_forwards_only_chat_requests(
+    tmp_path: Path,
+) -> None:
+    attempt = tmp_path / "probe-proxy"
+    (attempt / "workspace").mkdir(parents=True)
+    spec = attempt / "spec.json"
+    runner = container.ContainerRunner(ENV, container.image_tag())
+    foundry = {
+        "runner_image": container.image_tag(),
+        "attempt_dir": str(attempt),
+        "workspace_dir": str(attempt / "workspace"),
+        "uid": str(os.getuid()),
+        "gid": str(os.getgid()),
+    }
+    # a made-up key: nothing here is sent on to Bitdeer
+    problem = runner.start_proxy(spec, {"BITDEER_API_KEY": "probe-not-a-real-key"}, foundry)
+    try:
+        assert problem is None, problem
+        base = "http://foundry-proxy-probe-proxy:8080"
+        out = in_runner(
+            tmp_path, "node", "-e", FETCH, json.dumps([f"{base}/health", f"{base}/v1/models"])
+        )
+        assert json.loads(out.strip().splitlines()[-1]) == {
+            f"{base}/health": 200,
+            f"{base}/v1/models": 404,
+        }
+    finally:
+        runner.stop_proxy(spec)
+    gone = subprocess.run(
+        ["docker", "inspect", "foundry-proxy-probe-proxy"], capture_output=True, check=False
+    )
+    assert gone.returncode != 0, "the proxy is removed"
+
+
 def test_the_host_gateway_is_probed_and_printed(tmp_path: Path) -> None:
-    """Not asserted until 2.6 (module docstring): the published ports, through the host."""
+    """Not asserted (module docstring): the published ports, through the host."""
     values = dotenv_values(ROOT / "envs" / ENV / ".env")
     ports = [
         int(values[k] or 0)
@@ -147,7 +203,7 @@ def test_the_host_gateway_is_probed_and_printed(tmp_path: Path) -> None:
     ]
     targets = [(host, port) for host in ("host.docker.internal", "GATEWAY") for port in ports]
     results = probe(tmp_path, targets)
-    print("\nhost gateway from the runner (2.6 closes it):")
+    print("\nhost gateway from the runner (open by decision until the first terminal task):")
     for target, result in results.items():
         print(f"  {target:32} {result}")
     assert len(results) == len(targets)

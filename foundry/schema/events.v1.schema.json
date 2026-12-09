@@ -377,6 +377,18 @@
                 "description": "The container's name, when how is container.",
                 "type": "string"
               },
+              "proxy": {
+                "description": "The attempt's model proxy, which holds the model key, for a remote model in a container (since 2.6).",
+                "type": "object",
+                "required": [
+                  "container"
+                ],
+                "properties": {
+                  "container": {
+                    "type": "string"
+                  }
+                }
+              },
               "timeoutS": {
                 "type": "number"
               },
