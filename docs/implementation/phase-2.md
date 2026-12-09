@@ -39,7 +39,7 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | 2.1 | Task format: `task.yaml`, loader, tool allowlist | ✅ |
 | 2.2 | Split control and runner; `uv run foundry run <task>` | ✅ |
 | 2.3 | The event log: one `events.jsonl` per attempt | ✅ |
-| 2.4 | Runner guards: tool allowlist, local-model INFRA, harness version check | ⬜ |
+| 2.4 | Runner guards: tool allowlist, local-model INFRA, harness version check | ✅ |
 | 2.5 | The runner in a container, on its own network | ⬜ |
 | 2.6 | Model proxy: the runner holds no key and has no internet | ⬜ |
 | 2.7 | Terminal reader: `uv run foundry show <attempt>` | ⬜ |
@@ -317,7 +317,7 @@ Changes from the plan:
 
 ---
 
-## 2.4 Runner guards ⬜
+## 2.4 Runner guards ✅
 
 **Goal:** an attempt cannot silently run in a shape we did not intend. These are the open items carried over from
 the removed hardening sheet (R3, R4), widened.
@@ -328,13 +328,48 @@ the removed hardening sheet (R3, R4), widened.
   INFRA with a clear reason. This replaces the narrower "no `exec`" check.
 - **Local-model failures are INFRA:** a harness `error` event that is not the model's fault (load failure, engine
   crash) labels the attempt INFRA, as remote failures already do.
-- **Harness version check:** an attempt on a harness checkout with local changes is refused unless the run says
-  `--dev`, and the log header records it either way. Data runs need a clean, known harness.
+- **Harness version check:** control warns when the harness checkout has local changes or is not at the commit
+  SIMS pins, and the log header records the commit, `dirty` and the pin. It never refuses and there is no `--dev`
+  (owner, 2026-12-09: the harness changes often). A dirty or off-pin attempt is a development run.
 
-**Check:** tests for each guard: an extra tool refused, a fake engine error labelled INFRA, a dirty harness refused
-without `--dev`.
+**Decide first:** settled with you on 2026-12-09: the harness check warns and records instead of refusing; a harness
+`error` event is INFRA except the remote budget being reached and a context overflow, which stay the model's (FAIL).
 
-**Result:** —
+**Check:** tests for each guard: an extra tool refused, a fake engine error labelled INFRA, a dirty or off-pin
+harness warned about and recorded.
+
+**Result:** closed 2026-12-09 by Claude (check passed). Built:
+- `foundry/runner/guards.ts`: `toolGuard` (the task's tools plus the harness's own `tool_search`; anything else,
+  `exec` included, is named and refused) and `harnessErrorReason` (the label rule for harness `error` events).
+- The tool allowlist is checked in three places:
+  - the bridge, at setup: the env's tools must be the task's by name (`expectedTools` is now the list, not a
+    count);
+  - the remote model round port, before every request is sent: nothing reaches Bitdeer;
+  - every `inference-call` event, which is the only place a local run shows its tools; a refusal stops the run.
+    For a local run the request may already have gone out; the attempt is INFRA either way.
+  A refusal is a `runner` / `error` line with stage `tool allowlist`, and an infra reason in the report.
+- Every harness `error` event is an infra reason, except the budget text and the harness's
+  `CONTEXT_OVERFLOW_MESSAGE`. The event carries only a message and a name, so the exceptions match on text.
+- Control: `provenance.harness_pin()` (SIMS's submodule entry) and `harness_warnings()`; the header's `harness`
+  gains `pinned` (in the schema, not required, so older logs stay valid).
+- `runAttempt` takes an optional `harness` factory, so tests can play scripted harness events.
+- Tests: `foundry/runner/test/guards.test.ts`; new cases in `bridge.test.ts` (an extra, a missing, a renamed tool)
+  and `attempt.test.ts` (an `exec` in an inference call, an engine error, an overflow, the port refusing before
+  sending, a reached budget staying FAIL); `tests/test_foundry_run.py` (clean, dirty, off-pin harness);
+  `tests/test_event_log.py` (`pinned` in the header). 63 runner tests, 247 Python tests.
+
+Check:
+- PASS on `glm-5.3-flash` (`2026-12-09T12-15-57Z_todo-001_594285`), `toolsHash` `sha256:4b9100c3…` as before, no
+  harness warning, `harness.pinned` in the header; every round offered only the task's tools and `tool_search`
+  (round 1 only `tool_search`, the tools being deferred).
+- Local Qwen (`2026-12-09T12-16-11Z_todo-001_617ae4`): FAIL with no infra reason (the model listed the tasks
+  repeatedly and stopped); the guard did not refuse a legitimate local run.
+
+Changes from the plan:
+- The harness check warns and records; it does not refuse, and there is no `--dev`.
+- The allowlist is checked on every request, not only the first, since `tool_search` changes the list round to
+  round.
+- The env's tools are compared with the task's at bridge setup too.
 
 ---
 
@@ -466,3 +501,5 @@ controls. Questions:
 | 2026-12-09 | 2.1 and 2.2 closed by the owner. From now on Claude closes a sub-phase once its check passes; verifier sign-off and gate rules stay the owner's |
 | 2026-12-09 | 2.3 decisions: the event log replaces `model.jsonl`, `wire.jsonl` and `runner-report.json`; inference calls captured on every run; `attempt.json` built from the log |
 | 2026-12-09 | 2.3 closed by Claude. Changes from the plan: a separate `today` line; line content under `data`; the runner's report is a log line; `jsonschema` a main dependency; control, not the runner, records the harness commit |
+| 2026-12-09 | 2.4 decisions (owner): the harness version check warns and records, never refuses, and there is no `--dev`; harness `error` events are INFRA except the remote budget and a context overflow, which stay FAIL |
+| 2026-12-09 | 2.4 closed by Claude. Changes from the plan: the harness check warns instead of refusing; the allowlist is checked on every model request and on every `inference-call` event; the env's tools are compared with the task's by name at bridge setup |

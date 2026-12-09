@@ -33,7 +33,7 @@ from foundry.control import EnvDoors, Health
 from foundry.events import EVENTS_FILE, EventLog, read_events, runner_report, summary
 from foundry.label import EXIT_CODE, Labelled, label
 from foundry.models import ModelChoice
-from foundry.provenance import HARNESS_DIR, env_hash, git_pin
+from foundry.provenance import HARNESS_DIR, env_hash, git_pin, harness_pin, harness_warnings
 from foundry.task import ROOT, Task
 
 SPEC_VERSION = 2
@@ -181,7 +181,11 @@ def run_attempt(
             return None
 
     say(f"\n=== {task.id} ({_shown(choice)}) ===\nid: {attempt}\nuser: {task.prompt}\n")
-    log.append("control", "attempt-start", _header(attempt, task, choice))
+    header = _header(attempt, task, choice)
+    # never refused, only said and recorded: the header holds commit, dirty and the pin
+    for warning in harness_warnings(header["harness"]):
+        say(f"! {warning}")
+    log.append("control", "attempt-start", header)
 
     post_health: Health | None = None
     verdict: dict[str, Any] | None = None
@@ -272,7 +276,8 @@ def _header(attempt: str, task: Task, choice: ModelChoice) -> dict[str, Any]:
         "task": {"id": task.id, "env": task.env, "hash": task.hash},
         "env": {"name": task.env, "hash": env_hash(task.env)},
         "sims": git_pin(ROOT),
-        "harness": git_pin(HARNESS_DIR),
+        # with the commit SIMS pins: a dirty or off-pin harness is a development run
+        "harness": {**git_pin(HARNESS_DIR), "pinned": harness_pin()},
         # the runner image's tag, from 2.5; null while the runner runs on the host
         "image": None,
         "model": choice.as_spec(),

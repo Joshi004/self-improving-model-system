@@ -75,8 +75,8 @@ export interface BridgeOptions {
   readonly name: string
   // the env's MCP endpoint: the only URL the bridge will reach
   readonly url: string
-  // the number of tools the env must list
-  readonly expectedTools: number
+  // the tools the env must list, by the names the model sees (`<name>__<tool>`): no more, no fewer
+  readonly expectedTools: readonly string[]
   // McpPlugin's default is deferred: tool names first, schemas through tool_search
   readonly defer?: boolean
   readonly timeoutMs?: number
@@ -306,11 +306,17 @@ export function createBridge(options: BridgeOptions): Bridge {
         throw new BridgeSetupError(`the harness dropped tools it could not read at ${pinned}: ${dropped.join(', ')}`)
       }
 
-      if (listed.length !== options.expectedTools) {
-        throw new BridgeSetupError(`expected ${options.expectedTools} tools at ${pinned}, got ${listed.length}`)
+      const tools = listed.map((tool) => wrap(serverTool(server, tool, undefined)))
+      // the env and the task must agree on the tools; a difference is the env's, not the model's
+      const names = new Set(tools.map((tool) => tool.name))
+      const expected = new Set(options.expectedTools)
+      const missing = [...expected].filter((name) => !names.has(name))
+      const extra = [...names].filter((name) => !expected.has(name))
+      if (missing.length || extra.length) {
+        const parts = [missing.length && `missing ${missing.join(', ')}`, extra.length && `not in the task: ${extra.join(', ')}`]
+        throw new BridgeSetupError(`the tools at ${pinned} differ from the task's: ${parts.filter(Boolean).join('; ')}`)
       }
 
-      const tools = listed.map((tool) => wrap(serverTool(server, tool, undefined)))
       const rendered = tools.map((tool) => toSdkTool(tool))
       toolsRecord = {
         hash: `sha256:${createHash('sha256').update(canonicalJson(rendered)).digest('hex')}`,

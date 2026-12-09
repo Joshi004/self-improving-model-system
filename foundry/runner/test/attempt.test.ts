@@ -7,6 +7,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { CONTEXT_OVERFLOW_MESSAGE } from '../../../vendor/qvac-harness/index.ts'
+import type { CompletionEvent } from '../../../vendor/qvac-harness/index.ts'
 import { runAttempt } from '../attempt.ts'
 import type { EventLine } from '../events.ts'
 import { parseSpec } from '../spec.ts'
@@ -159,6 +161,186 @@ test('a model that cannot be reached is an infra reason, and the report is still
     assert.deepEqual(lines[1].data, { stage: 'model setup', message: 'BITDEER_API_KEY is not set in SIMS/.env' })
   } finally {
     await mcp.close()
+    rmSync(dir, { recursive: true })
+  }
+})
+
+// --- the guards (phase 2.4) -----------------------------------------------------------------
+
+type Opts = Record<string, any>
+
+// A harness that emits what the test scripts, so the guards can be tripped without an engine.
+function fakeHarness(script: (opts: Opts) => AsyncGenerator<CompletionEvent>) {
+  const seen = { closed: false, finished: false }
+  const harness = () =>
+    ({
+      completion: (opts: Opts) =>
+        (async function* () {
+          try {
+            yield* script(opts)
+          } finally {
+            seen.finished = true
+          }
+        })(),
+      close: async () => {
+        seen.closed = true
+      }
+    }) as never
+  return { harness, seen }
+}
+
+function inferenceCall(round: number, names: string[]): CompletionEvent {
+  return { type: 'inference-call', call: { round, tools: names.map((name) => ({ name })) } } as never
+}
+
+const LOCAL = { name: 'local', source: '--model', entry: { type: 'local', id: 'Qwen3.5-2B-Q4_K_M' } }
+
+function localSpec(mcpUrl: string) {
+  return parseSpec({ ...JSON.parse(JSON.stringify(specFor(mcpUrl))), v: 2, model: LOCAL })
+}
+
+function readLines(logFile: string): EventLine[] {
+  return readFileSync(logFile, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+}
+
+const noEndpoint = () => {
+  throw new Error('a local run needs no endpoint')
+}
+
+test('a tool outside the allowlist in an inference call stops the run as infra', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sims-attempt-'))
+  const mcp = await startFake()
+  const fake = fakeHarness(async function* () {
+    yield inferenceCall(1, ['todo__complete_task', 'todo__list_tasks', 'exec'])
+    yield { type: 'content', text: 'never read' } as CompletionEvent
+  })
+  try {
+    const logFile = join(dir, 'events.jsonl')
+    const report = await runAttempt(localSpec(mcp.url), { logFile, endpoint: noEndpoint, harness: fake.harness })
+    const reason = "tool allowlist (round 1): offered exec, not in the task's tools"
+    assert.deepEqual(report.infraReasons, [reason])
+    assert.ok(fake.seen.finished && fake.seen.closed, 'the run was stopped and the harness closed')
+    // the bridge's setup exchanges aside
+    const lines = readLines(logFile).filter((line) => line.source !== 'mcp')
+    assert.deepEqual(
+      lines.map((line) => `${line.source}/${line.kind}`),
+      ['runner/start', 'runner/tools', 'harness/inference-call', 'runner/error', 'runner/report']
+    )
+    assert.deepEqual(lines[3].data, { stage: 'tool allowlist', message: reason })
+  } finally {
+    await mcp.close()
+    rmSync(dir, { recursive: true })
+  }
+})
+
+test("the task's tools and tool_search pass the guard", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sims-attempt-'))
+  const mcp = await startFake()
+  const fake = fakeHarness(async function* () {
+    yield inferenceCall(1, ['todo__complete_task', 'todo__list_tasks', 'tool_search'])
+    yield { type: 'content', text: 'Done.' } as CompletionEvent
+  })
+  try {
+    const logFile = join(dir, 'events.jsonl')
+    const report = await runAttempt(localSpec(mcp.url), { logFile, endpoint: noEndpoint, harness: fake.harness })
+    assert.deepEqual(report.infraReasons, [])
+    assert.ok(readLines(logFile).some((line) => line.kind === 'content'))
+  } finally {
+    await mcp.close()
+    rmSync(dir, { recursive: true })
+  }
+})
+
+test("a local engine's error is infra; a context overflow is the model's", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sims-attempt-'))
+  const mcp = await startFake()
+  try {
+    for (const [message, reasons] of [
+      ['failed to decode next token', ['harness error (Error): failed to decode next token']],
+      [CONTEXT_OVERFLOW_MESSAGE, []]
+    ] as const) {
+      const logFile = join(dir, `events-${reasons.length}.jsonl`)
+      const fake = fakeHarness(async function* () {
+        yield inferenceCall(1, ['todo__complete_task', 'todo__list_tasks'])
+        yield { type: 'error', message, name: 'Error' } as CompletionEvent
+      })
+      const report = await runAttempt(localSpec(mcp.url), { logFile, endpoint: noEndpoint, harness: fake.harness })
+      assert.deepEqual(report.infraReasons, reasons)
+      assert.ok(readLines(logFile).some((line) => line.source === 'harness' && line.kind === 'error'), 'the error is logged')
+    }
+  } finally {
+    await mcp.close()
+    rmSync(dir, { recursive: true })
+  }
+})
+
+test('the model round port refuses a request with a tool outside the allowlist before sending it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sims-attempt-'))
+  const mcp = await startFake()
+  const model = await startFakeOpenai([answer({ content: ['never asked'] })])
+  // stands in for the harness's round: hands the port a request that offers exec, as an error comes back
+  const fake = fakeHarness(async function* (opts) {
+    const exec = { name: 'exec', description: 'Run a command.', parameters: { type: 'object', properties: {} } }
+    try {
+      await opts.modelRound(
+        { runId: 'r1', round: 1, kind: 'streaming', attempt: 0, modelId: 'm', history: [], tools: [exec] },
+        { signal: new AbortController().signal, emit: () => {}, retake: () => {} }
+      )
+    } catch (err) {
+      yield { type: 'error', message: (err as Error).message, name: 'Error' } as CompletionEvent
+    }
+  })
+  try {
+    const logFile = join(dir, 'events.jsonl')
+    const report = await runAttempt(specFor(mcp.url), {
+      logFile,
+      endpoint: () => ({ baseUrl: model.url, apiKey: KEY }),
+      harness: fake.harness
+    })
+    // once, not again as the harness's error
+    assert.deepEqual(report.infraReasons, ["tool allowlist (round 1): offered exec, not in the task's tools"])
+    assert.equal(model.requests.length, 0, 'nothing reached the model')
+  } finally {
+    await mcp.close()
+    await model.close()
+    rmSync(dir, { recursive: true })
+  }
+})
+
+test('a remote run that reaches its request budget is not infra', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sims-attempt-'))
+  const mcp = await startFake()
+  const model = await startFakeOpenai([
+    answer({ calls: [{ id: 'c1', name: 'todo__list_tasks', args: ['{}'] }] }),
+    answer({ content: ['Never sent.'] })
+  ])
+  try {
+    const logFile = join(dir, 'events.jsonl')
+    const raw = JSON.parse(JSON.stringify(specFor(mcp.url)))
+    const spec = parseSpec({
+      ...raw,
+      model: {
+        name: 'test',
+        source: 'config',
+        entry: {
+          type: 'remote',
+          id: 'vendor/test-model',
+          student: 'Qwen3.5-2B-Q4_K_M',
+          ctxSize: 8192,
+          thinkingRoom: 1000,
+          budget: { requests: 1, tokens: 100000 }
+        }
+      }
+    })
+    const report = await runAttempt(spec, { logFile, endpoint: () => ({ baseUrl: model.url, apiKey: KEY }) })
+    assert.match(report.modelReport!.budgetHit ?? '', /^budget reached/)
+    assert.deepEqual(report.infraReasons, [])
+  } finally {
+    await mcp.close()
+    await model.close()
     rmSync(dir, { recursive: true })
   }
 })

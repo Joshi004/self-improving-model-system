@@ -17,6 +17,7 @@ from foundry.attempt import RunnerExit, attempt_id, run_attempt, runner_env
 from foundry.control import ControlError, Health
 from foundry.events import EVENTS_FILE, EventLog, read_events, validate
 from foundry.models import ModelChoice, choose_model
+from foundry.provenance import HARNESS_DIR, git_pin, harness_pin, harness_warnings
 from foundry.task import load_task
 
 TOKEN = "s3cret-control-token-4711"
@@ -134,7 +135,13 @@ class FakeRunner:
         return RunnerExit(self.exit_code, self.reason, 5)
 
 
-def attempt(tmp_path: Path, doors: FakeDoors, runner: FakeRunner, choice: ModelChoice = REMOTE):
+def attempt(
+    tmp_path: Path,
+    doors: FakeDoors,
+    runner: FakeRunner,
+    choice: ModelChoice = REMOTE,
+    said: list[str] | None = None,
+):
     return run_attempt(
         load_task("todo/001"),
         choice,
@@ -142,7 +149,7 @@ def attempt(tmp_path: Path, doors: FakeDoors, runner: FakeRunner, choice: ModelC
         start_runner=runner,
         environ=SHELL,
         out_root=tmp_path,
-        say=lambda _line: None,
+        say=(said.append if said is not None else lambda _line: None),
     )
 
 
@@ -193,7 +200,8 @@ def test_the_log_holds_both_writers_in_one_order(tmp_path: Path) -> None:
     assert header["model"] == REMOTE.as_spec()
     assert header["tools"] == list(task.tools) and header["doors"] == ["mcp"]
     assert header["image"] is None
-    assert set(header["sims"]) == set(header["harness"]) == {"commit", "dirty"}
+    assert set(header["sims"]) == {"commit", "dirty"}
+    assert set(header["harness"]) == {"commit", "dirty", "pinned"}
     assert events[4]["data"]["nextSeq"] == 5
     assert events[8]["data"] == {
         "exitCode": 0,
@@ -344,3 +352,77 @@ def test_the_shipped_config_resolves() -> None:
     assert chosen.source == "config"
     if chosen.remote:
         assert "budget" in chosen.entry
+
+
+# --- the harness version: warned about and recorded, never refused (phase 2.4) ---------------
+
+PIN = "9f36786d0112cadec55547acebd60abe02460873"
+
+
+def harness_at(monkeypatch: pytest.MonkeyPatch, *, commit: str | None, dirty: bool | None) -> None:
+    """The harness checkout as git would see it, with SIMS pinning PIN."""
+    real = git_pin
+    monkeypatch.setattr(
+        "foundry.attempt.git_pin",
+        lambda d: {"commit": commit, "dirty": dirty} if d == HARNESS_DIR else real(d),
+    )
+    monkeypatch.setattr("foundry.attempt.harness_pin", lambda: PIN)
+
+
+def harness_lines(said: list[str]) -> list[str]:
+    return [line for line in said if line.startswith("! ") and "harness" in line]
+
+
+def test_a_clean_pinned_harness_runs_without_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness_at(monkeypatch, commit=PIN, dirty=False)
+    said: list[str] = []
+    result = attempt(tmp_path, FakeDoors(), FakeRunner(), said=said)
+    assert result.labelled.label == "PASS"
+    assert harness_lines(said) == []
+    header = read_events(result.dir / EVENTS_FILE)[0]["data"]
+    assert header["harness"] == {"commit": PIN, "dirty": False, "pinned": PIN}
+
+
+def test_a_dirty_harness_is_warned_about_and_recorded_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness_at(monkeypatch, commit=PIN, dirty=True)
+    said: list[str] = []
+    result = attempt(tmp_path, FakeDoors(), FakeRunner(), said=said)
+    assert (result.labelled.label, result.exit_code) == ("PASS", 0)
+    assert harness_lines(said) == ["! harness has local changes: a development run"]
+    log = result.dir / EVENTS_FILE
+    assert validate(log) == []
+    assert read_events(log)[0]["data"]["harness"] == {"commit": PIN, "dirty": True, "pinned": PIN}
+
+
+def test_a_harness_off_the_pin_is_warned_about_and_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = "0123456789abcdef0123456789abcdef01234567"
+    harness_at(monkeypatch, commit=other, dirty=False)
+    said: list[str] = []
+    result = attempt(tmp_path, FakeDoors(), FakeRunner(), said=said)
+    assert result.labelled.label == "PASS"
+    assert harness_lines(said) == [
+        "! harness at 0123456789ab, SIMS pins 9f36786d0112: a development run"
+    ]
+    header = read_events(result.dir / EVENTS_FILE)[0]["data"]
+    assert (header["harness"]["commit"], header["harness"]["pinned"]) == (other, PIN)
+
+
+def test_harness_warnings() -> None:
+    assert harness_warnings({"commit": PIN, "dirty": False, "pinned": PIN}) == []
+    assert harness_warnings({"commit": None, "dirty": None, "pinned": PIN}) == [
+        "harness version unknown: git cannot read vendor/qvac-harness"
+    ]
+    assert harness_warnings({"commit": PIN, "dirty": False, "pinned": None}) == [
+        "SIMS's pin of the harness is unknown"
+    ]
+
+
+def test_harness_pin_reads_the_submodule_entry() -> None:
+    pin = harness_pin()
+    assert pin is not None and re.fullmatch(r"[0-9a-f]{40}", pin)

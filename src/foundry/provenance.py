@@ -1,9 +1,11 @@
 """Where an attempt's code came from, for the event log's header (src/foundry/events.py).
 
-    git_pin(dir)   the commit checked out at dir, and whether it has local changes
-    env_hash(env)  sha256 over envs/<env>/'s files as they are on disk
+    git_pin(dir)        the commit checked out at dir, and whether it has local changes
+    harness_pin()       the harness commit SIMS's own HEAD pins (the submodule entry)
+    harness_warnings()  what is off about the harness checkout, for control to print
+    env_hash(env)       sha256 over envs/<env>/'s files as they are on disk
 
-Git is only read here (rev-parse, status, ls-files). An env hash describes the env code on disk, not
+Git is only read here (rev-parse, status, ls-tree, ls-files). An env hash describes the env code on disk, not
 what the running containers were built from; one fresh stack per attempt comes in Phase 3.
 """
 
@@ -38,6 +40,38 @@ def git_pin(directory: Path) -> dict[str, Any]:
     except (OSError, subprocess.CalledProcessError):
         pass
     return {"commit": commit, "dirty": dirty}
+
+
+def harness_pin(root: Path = ROOT) -> str | None:
+    """The commit SIMS's HEAD records for vendor/qvac-harness, as scripts/setup-harness.sh reads it.
+
+    None when git cannot tell (no git, no commit, no submodule entry).
+    """
+    try:
+        entry = _git(root, "ls-tree", "HEAD", str(HARNESS_DIR.relative_to(root))).split()
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return None
+    # `160000 commit <sha>\tvendor/qvac-harness`
+    return entry[2] if len(entry) >= 3 and entry[1] == "commit" else None
+
+
+def harness_warnings(harness: dict[str, Any]) -> list[str]:
+    """What is off about the harness an attempt runs on; `harness` is the header's (commit, dirty, pinned).
+
+    Only warned about and recorded, never refused (owner, 2026-12-09): the harness changes often.
+    An attempt on a harness with local changes, or off the pin, is a development run.
+    """
+    commit, dirty, pinned = harness.get("commit"), harness.get("dirty"), harness.get("pinned")
+    warnings: list[str] = []
+    if commit is None or dirty is None:
+        warnings.append("harness version unknown: git cannot read vendor/qvac-harness")
+    if dirty:
+        warnings.append("harness has local changes: a development run")
+    if commit and pinned and commit != pinned:
+        warnings.append(f"harness at {commit[:12]}, SIMS pins {pinned[:12]}: a development run")
+    if pinned is None:
+        warnings.append("SIMS's pin of the harness is unknown")
+    return warnings
 
 
 def env_hash(env: str, root: Path = ROOT) -> str | None:

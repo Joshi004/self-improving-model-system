@@ -165,6 +165,13 @@
                       "boolean",
                       "null"
                     ]
+                  },
+                  "pinned": {
+                    "description": "The harness commit SIMS's HEAD pins (since 2.4; absent in older logs). A commit that differs, or dirty, marks a development run.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               },

@@ -138,6 +138,18 @@ def test_a_whole_log_validates(tmp_path: Path) -> None:
     assert validate(whole_log(tmp_path).path) == []
 
 
+def test_a_header_with_the_harness_pin_validates(tmp_path: Path) -> None:
+    """2.4 adds `harness.pinned`; logs written before it (the fixture) stay valid without it."""
+    log = a_log(tmp_path)
+    log.append(
+        "control",
+        "attempt-start",
+        header() | {"harness": {"commit": "abc", "dirty": False, "pinned": "abc"}},
+    )
+    log.append("control", "label", {"label": "INFRA", "reasons": ["x"]})
+    assert validate(log.path) == []
+
+
 @pytest.mark.parametrize(
     ("change", "problem"),
     [
@@ -148,6 +160,7 @@ def test_a_whole_log_validates(tmp_path: Path) -> None:
         (lambda e: e.update(kind="attempt-begin"), "kind: 'attempt-begin' is not one of"),
         (lambda e: e["data"].pop("env"), "'env' is a required property"),
         (lambda e: e["data"]["sims"].update(commit=5), "sims/commit: 5 is not of type"),
+        (lambda e: e["data"]["harness"].update(pinned=5), "harness/pinned: 5 is not of type"),
         (lambda e: e.update(seq=3), "expected seq 0"),
     ],
 )

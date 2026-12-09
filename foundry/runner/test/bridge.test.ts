@@ -21,7 +21,7 @@ async function bridgeOn(
   const bridge = createBridge({
     name: 'todo',
     url: fake.url,
-    expectedTools: options.tools?.length ?? 2,
+    expectedTools: (options.tools ?? ['complete_task', 'list_tasks']).map((name) => `todo__${name}`),
     timeoutMs,
     wire: { attempt: 'a1', write: wire.write ?? ((line) => lines.push(line)) },
     wireBodyLimit: wire.wireBodyLimit
@@ -112,11 +112,26 @@ test("the bridge's pinned fetch replaces the one the harness passes", async () =
   assert.deepEqual(output, { status: 200, body: 'ok' })
 })
 
-test('setup fails loudly on a wrong tool count or an unreachable server', async () => {
-  fake = await startFake()
-  await assert.rejects(createBridge({ name: 'todo', url: fake.url, expectedTools: 5 }).tools(), BridgeSetupError)
+const TWO = ['todo__complete_task', 'todo__list_tasks']
+
+test('setup fails loudly when the env and the task disagree on the tools, or the server is unreachable', async () => {
+  fake = await startFake({ tools: ['complete_task', 'list_tasks', 'delete_everything'] })
   await assert.rejects(
-    createBridge({ name: 'todo', url: 'http://127.0.0.1:9/mcp', expectedTools: 2, setupTimeoutMs: 1_000 }).tools(),
+    createBridge({ name: 'todo', url: fake.url, expectedTools: TWO }).tools(),
+    (err: Error) => err instanceof BridgeSetupError && /not in the task: todo__delete_everything$/.test(err.message)
+  )
+  await assert.rejects(
+    createBridge({ name: 'todo', url: fake.url, expectedTools: [...TWO, 'todo__delete_everything', 'todo__archive'] }).tools(),
+    (err: Error) => err instanceof BridgeSetupError && /missing todo__archive$/.test(err.message)
+  )
+  // the same number of tools is not enough: the names must match
+  await assert.rejects(
+    createBridge({ name: 'todo', url: fake.url, expectedTools: [...TWO, 'todo__archive'] }).tools(),
+    (err: Error) =>
+      err instanceof BridgeSetupError && /missing todo__archive; not in the task: todo__delete_everything$/.test(err.message)
+  )
+  await assert.rejects(
+    createBridge({ name: 'todo', url: 'http://127.0.0.1:9/mcp', expectedTools: TWO, setupTimeoutMs: 1_000 }).tools(),
     BridgeSetupError
   )
 })
@@ -261,7 +276,7 @@ test('the tools hash does not depend on the port, and changes with a description
 
 test('setup fails when the harness drops a listed tool it cannot read', async () => {
   fake = await startFake({ extraListed: [{ name: 'broken', inputSchema: 'not a schema' }] })
-  const bridge = createBridge({ name: 'todo', url: fake.url, expectedTools: 2 })
+  const bridge = createBridge({ name: 'todo', url: fake.url, expectedTools: TWO })
   await assert.rejects(bridge.tools(), (err: Error) => err instanceof BridgeSetupError && /dropped .*: broken$/.test(err.message))
   assert.equal(bridge.report().tools, null)
 })

@@ -9,12 +9,21 @@
 // The `report` line is how control learns what went wrong on our side; without it control labels the
 // attempt INFRA. A line that cannot be written is an infra reason too: an attempt without its full
 // record cannot be audited, so it is not usable as data.
+//
+// Guards (phase 2.4, foundry/runner/guards.ts), each an infra reason when it trips:
+//   the env's tools must be exactly the task's               (the bridge, at setup)
+//   the model is offered only those and tool_search           (before every remote request, in the
+//                                                             model round port; on every
+//                                                             inference-call event, which stops a
+//                                                             local run)
+//   a harness error is ours unless it is the model's doing   (budget reached, context overflow)
 
-import { Harness } from '../../vendor/qvac-harness/index.ts'
-import type { CompletionEvent } from '../../vendor/qvac-harness/index.ts'
+import { Harness, renderedTools } from '../../vendor/qvac-harness/index.ts'
+import type { CompletionEvent, ModelRoundPort } from '../../vendor/qvac-harness/index.ts'
 import { createBridge, type BridgeReport } from './bridge.ts'
 import { frozenClock, localIso, type FrozenClock } from './clock.ts'
 import { openEventLog, type EventLog, type Source } from './events.ts'
+import { harnessErrorReason, toolGuard } from './guards.ts'
 import { openaiRound, type Endpoint, type ModelReport, type RemoteRound } from './openai-round.ts'
 import { SPEC_VERSION, type Spec } from './spec.ts'
 
@@ -42,7 +51,13 @@ export interface AttemptOptions {
   // the model's turns as they arrive, for whoever watches; nothing when absent
   readonly show?: (event: CompletionEvent) => void
   readonly say?: (line: string) => void
+  // the harness to run; a test passes a fake that emits chosen events
+  readonly harness?: () => HarnessLike
 }
+
+export type HarnessLike = Pick<Harness, 'completion' | 'close'>
+
+type ErrorEvent = Extract<CompletionEvent, { type: 'error' }>
 
 export async function runAttempt(spec: Spec, options: AttemptOptions): Promise<RunnerReport> {
   const say = options.say ?? (() => {})
@@ -70,6 +85,34 @@ export async function runAttempt(spec: Spec, options: AttemptOptions): Promise<R
     }
   }
 
+  // A tripped tool guard: recorded once, and an infra reason. The run is then stopped by whoever
+  // tripped it (the port throws, the event loop breaks).
+  const refusals = new Set<string>()
+  function refuse(reason: string): void {
+    if (refusals.has(reason)) return
+    refusals.add(reason)
+    errors.push(reason)
+    record('runner', 'error', { stage: 'tool allowlist', message: reason })
+  }
+
+  const checkTools = toolGuard(spec.tools)
+
+  // The model round port, checking what the model is about to be offered before anything is sent.
+  function guarded(port: ModelRoundPort): ModelRoundPort {
+    return async (request, io) => {
+      const offered = renderedTools(request.tools, request.toolHistory ?? request.history) ?? []
+      const refused = checkTools(
+        offered.map((tool) => tool.name),
+        `round ${request.round}`
+      )
+      if (refused) {
+        refuse(refused)
+        throw new Error(refused)
+      }
+      return port(request, io)
+    }
+  }
+
   // Runs one stage; a failure is recorded as an infra reason and stops the attempt.
   async function step<T>(name: string, run: () => Promise<T>): Promise<T | undefined> {
     try {
@@ -94,8 +137,8 @@ export async function runAttempt(spec: Spec, options: AttemptOptions): Promise<R
   const bridge = createBridge({
     name: spec.mcp.name,
     url: spec.mcp.url,
-    // the env must list exactly the task's tools; comparing their names is phase 2.4
-    expectedTools: spec.tools.length,
+    // the env must list exactly the task's tools, by name
+    expectedTools: spec.tools,
     defer: spec.run.defer,
     wire: {
       attempt: spec.attemptId,
@@ -105,6 +148,7 @@ export async function runAttempt(spec: Spec, options: AttemptOptions): Promise<R
   let rounds: RemoteRound | undefined
   let clock: FrozenClock | undefined
   let toolCalls = 0
+  const harnessErrors: ErrorEvent[] = []
 
   try {
     clock = await step('clock', async () => frozenClock(spec.today))
@@ -127,7 +171,7 @@ export async function runAttempt(spec: Spec, options: AttemptOptions): Promise<R
       say(`today: ${clock.today} (the env's), stamped ${localIso(clock.at)}`)
       say(`tools: ${tools.map((t) => `${t.name}${t.defer ? ' (deferred)' : ''}`).join(', ')}\n`)
       const { now } = clock
-      const harness = new Harness()
+      const harness = options.harness?.() ?? new Harness()
       await step('run', async () => {
         try {
           for await (const event of harness.completion({
@@ -143,7 +187,7 @@ export async function runAttempt(spec: Spec, options: AttemptOptions): Promise<R
             ...(remote &&
               rounds && {
                 agent: { ctxSize: remote.ctxSize },
-                modelRound: rounds.port,
+                modelRound: guarded(rounds.port),
                 modelRoundSummary: rounds.summary
               }),
             // every MCP tool is a write that asks; here the runner allows and records it
@@ -154,8 +198,20 @@ export async function runAttempt(spec: Spec, options: AttemptOptions): Promise<R
             }
           })) {
             if (event.type === 'tool-call') toolCalls++
+            if (event.type === 'error') harnessErrors.push(event)
             recordHarness(event)
             options.show?.(event)
+            // the tools of this request, as the harness rendered them; leaving the loop aborts the run
+            if (event.type === 'inference-call') {
+              const refused = checkTools(
+                (event.call.tools ?? []).map((tool) => tool.name),
+                `round ${event.call.round}`
+              )
+              if (refused) {
+                refuse(refused)
+                break
+              }
+            }
           }
         } finally {
           await harness.close()
@@ -176,12 +232,18 @@ export async function runAttempt(spec: Spec, options: AttemptOptions): Promise<R
 
   const { tools: offeredTools, ...bridgeReport } = bridge.report()
   const modelReport = rounds?.report() ?? null
+  // a tripped guard's own throw comes back as an error event; its reason is already in `errors`
+  const errorReasons = harnessErrors
+    .filter((event) => !refusals.has(event.message))
+    .map((event) => harnessErrorReason(event, { budgetHit: modelReport?.budgetHit ?? null }))
+    .filter((reason): reason is string => reason !== null)
   const report: RunnerReport = {
     attemptId: spec.attemptId,
     infraReasons: [
       ...errors,
       ...bridgeReport.infra.reasons,
       ...(modelReport?.infra.reasons ?? []),
+      ...errorReasons,
       ...(logFailure ? [logFailure] : [])
     ],
     toolCalls,
