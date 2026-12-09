@@ -20,8 +20,8 @@ All host ports listen on 127.0.0.1 only and can be changed in `.env`.
 
 - **Reset:** `POST /reset` (under a second), or `docker compose down -v && docker compose up -d` (a full rebuild of the database).
 - **Inspect the MCP door by hand:** `npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL `http://localhost:8100/mcp`.
-- **Run an agent on it:** `experiments/02-todo-mcp.ts` (the runner bridge in `runner-ts/bridge.ts`; see `docs/03`).
+- **Run an agent on it:** `experiments/02-todo-mcp.ts` (the runner bridge in `foundry/runner/bridge.ts`; see `docs/03`).
   Each attempt ends `PASS`, `FAIL` or `INFRA` (exit 0 / 2 / 3) and writes `runs/<time>_<task>/attempt.json`.
   `INFRA` means the env or runner failed (health before/after, a transport error, or a tool result the MCP server
-  marked `_meta["sims/infra"]`); the reasons say which. Never use an `INFRA` attempt as data (`docs/04`, B1).
+  marked `_meta["sims/infra"]`); the reasons say which. Never use an `INFRA` attempt as data.
 - **Regenerate the UI's API types** after a backend change: `cd frontend && npm run gen:api`.

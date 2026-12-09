@@ -5,28 +5,28 @@
 //   DEFER=0 node experiments/02-todo-mcp.ts    (McpPlugin's defer: false: full tool schemas up front)
 //   MODEL=glm-5.3 node experiments/02-todo-mcp.ts   (this run only: another model from config/runner.json)
 //
-// The bridge lives in runner-ts/bridge.ts (why it exists: docs/03, decision of 2026-12-03).
-// Each attempt ends with a label (docs/04, B1), printed, written to runs/<time>_<task>/attempt.json,
+// The bridge lives in foundry/runner/bridge.ts (why it exists: docs/03, decision of 2026-12-03).
+// Each attempt ends with a label, printed, written to runs/<time>_<task>/attempt.json,
 // and returned as the exit code: 0 PASS, 2 FAIL, 3 INFRA (our env failed: not usable as data).
-// Every HTTP exchange with the env's MCP server is logged next to it in wire.jsonl (docs/04, B2).
+// Every HTTP exchange with the env's MCP server is logged next to it in wire.jsonl.
 // The model comes from config/runner.json ("model": "local" or a remote entry; config/README.md).
 // A remote model answers each round while the harness runs the loop for its student (docs/03,
 // Phase 1.5); every model request is logged in model.jsonl.
-// The harness clock is frozen at the env's "today" (runner-ts/clock.ts), so the date the model is
+// The harness clock is frozen at the env's "today" (foundry/runner/clock.ts), so the date the model is
 // shown, the tools' date and the verifier's date are one, whatever day the test runs.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { Harness } from '../vendor/qvac-harness/index.ts'
 import type { CompletionEvent } from '../vendor/qvac-harness/index.ts'
-import { createBridge } from '../runner-ts/bridge.ts'
-import { readEnvFile } from '../runner-ts/dotenv.ts'
-import { frozenClock, localIso, worldToday, type FrozenClock } from '../runner-ts/clock.ts'
-import { controlClient, type Health, type Verdict } from '../runner-ts/control.ts'
-import { EXIT_CODE, label } from '../runner-ts/infra.ts'
-import { loadRunnerConfig, selectedModel } from '../runner-ts/models.ts'
-import { bitdeerEndpoint, openaiRound } from '../runner-ts/openai-round.ts'
-import { harnessPin } from '../runner-ts/provenance.ts'
-import { jsonlWriter } from '../runner-ts/wire.ts'
+import { createBridge } from '../foundry/runner/bridge.ts'
+import { readEnvFile } from '../foundry/runner/dotenv.ts'
+import { frozenClock, localIso, worldToday, type FrozenClock } from '../foundry/runner/clock.ts'
+import { controlClient, type Health, type Verdict } from '../foundry/runner/control.ts'
+import { EXIT_CODE, label } from '../foundry/runner/infra.ts'
+import { loadRunnerConfig, selectedModel } from '../foundry/runner/models.ts'
+import { bitdeerEndpoint, openaiRound } from '../foundry/runner/openai-round.ts'
+import { harnessPin } from '../foundry/runner/provenance.ts'
+import { jsonlWriter } from '../foundry/runner/wire.ts'
 
 const TASK = 'todo/001'
 const PROMPT = 'Mark every overdue task in my Home list as done.'
@@ -157,7 +157,7 @@ const attempt = {
   // the date the user turn was stamped with: the env's today at a fixed hour, never the machine's clock
   clock: clock ? { today: clock.today, stampedAt: localIso(clock.at), source: 'GET /meta/today' } : null,
   defer: DEFER,
-  // which tool definitions the model saw (docs/04, B3): the full list is in bridge.tools
+  // which tool definitions the model saw: the full list is in bridge.tools
   toolsHash: report.tools?.hash ?? null,
   harness: harnessPin(),
   startedAt: started.toISOString(),

@@ -1,0 +1,395 @@
+# Phase 2 implementation: Foundry, the event log and the runner container
+
+**What this is:** the zoomed-in plan for Phase 2 of `docs/03-trajectory-framework-plan.md`, split into sub-phases
+(2.0 to 2.8) that are built and closed one after another.
+
+**Lifetime:** temporary. When every sub-phase is closed, the lasting facts move into `docs/00-project-overview.md`
+and `docs/03-trajectory-framework-plan.md` (sub-phase 2.8), and this file is deleted. Nothing else should link to
+it for the long term.
+
+**Started:** 2026-12-09. Background: the Phase 2 discussion of 2026-12-09 (log design, Foundry, containers, doors).
+
+---
+
+## How to use this document
+
+**For you:** read *Where we end up* for the picture, then the status table. Each sub-phase says what gets built,
+why, and the check that closes it. You close a sub-phase; Claude proposes closing it.
+
+**For Claude:**
+- Work on one sub-phase at a time, in order, unless the owner says otherwise. Do not start the next one before the
+  current one's check passes and the owner has closed it.
+- Before starting a sub-phase, re-read it here and settle its *Decide first* items with the owner.
+- When a sub-phase closes, update its status in the table and in its heading, and write the outcome in its
+  *Result* line (what was built, what changed from the plan). Record changes of plan in the change log at the end.
+- Working style is build-and-explain (`docs/02-learning-mode-agreement.md`). The owner owns verifiers and gate rules.
+- Git is read-only (`CLAUDE.md`): leave changes in the working tree and list the changed files.
+
+Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
+
+---
+
+## Status
+
+| Sub-phase | What | Status |
+|---|---|---|
+| 2.0 | Layout: `runner-ts` becomes Foundry; setup script; CLAUDE.md links | 🔄 |
+| 2.1 | Task format: `task.yaml`, loaders, tool allowlist | ⬜ |
+| 2.2 | Split control and runner; `uv run foundry run <task>` | ⬜ |
+| 2.3 | The event log: one `events.jsonl` per attempt | ⬜ |
+| 2.4 | Runner guards: tool allowlist, local-model INFRA, harness version check | ⬜ |
+| 2.5 | The runner in a container, on its own network | ⬜ |
+| 2.6 | Model proxy: the runner holds no key and has no internet | ⬜ |
+| 2.7 | Terminal reader: `uv run foundry show <attempt>` | ⬜ |
+| 2.8 | Close Phase 2: verifier sign-off, docs, delete this file | ⬜ |
+
+**Phase 2 is done when** (from docs/03, plus what this plan adds):
+- one trajectory can be read end to end in the terminal reader;
+- the gate tests pass for each task;
+- you have signed off on the todo/001 verifier;
+- an attempt runs with the runner in a container, holding no control token.
+
+---
+
+## Where we end up
+
+**Foundry** is the application that runs attempts and records them. It has two parts:
+
+- **Foundry control** (Python, `uv run foundry ...`): runs on the host. Holds the secrets (control token, model API
+  key). Checks the app is healthy, resets it, starts the runner, verifies the result, labels the attempt, writes the
+  log's opening and closing lines. Later (Phase 3) it runs batches, and later still it gets a UI.
+- **Foundry runner** (TypeScript, `foundry/runner/`, formerly `runner-ts/`): runs the qvac-harness loop for one attempt and nothing else.
+  It gets a spec file (prompt, date, model, tools), writes its part of the log, and exits. It never sees the control
+  token. From 2.5 on it runs in its own container.
+
+One attempt, at the end of Phase 2:
+
+```
+Foundry control (host)                          Docker
+  1. health, reset (token) ───────────────────►  app stack: frontend, backend, db, mcp, control
+  2. read the world's date (GET /meta/today)
+  3. write runs/<id>/spec.json and the
+     log's opening lines
+  4. start the runner container ──────────────►  runner (harness + model loop)
+                                                   ├─► mcp           (agent network: the only app door)
+                                                   └─► model proxy ─► model API (Bitdeer)   (2.6)
+                                                   writes runs/<id>/events.jsonl (mounted folder)
+  5. wait for it to exit
+  6. verify (token) ──────────────────────────►  control
+  7. write verdict and label into the log;
+     write attempt.json (a summary)
+```
+
+Why it is shaped like this:
+- **A tool acts where its code runs.** MCP tools act inside the app. But the harness's own tools (terminal `exec`,
+  files, office) act on the machine the harness runs on. Running the runner in a container means that machine is a
+  throwaway Linux container, not your Mac. Phase 2 offers only MCP tools; the container is built now so the other
+  doors can be added later without rework.
+- **The runner holds no secrets.** Reset and verify need the control token, so they live in control. With 2.6, the
+  model key moves out of the runner too.
+- **Everything is recorded once, raw, and converted later.** The event log is the single source of truth. The
+  trajectory you read, training examples (Phase 7), and statistics are all converters over it.
+- **Portable.** Control is Python with uv; the runner is a container image. The same files run on a Linux server.
+
+Out of scope for Phase 2 (where they go instead):
+- one fresh app stack per attempt, parallel attempts, a cancelled run stopped before verify → Phase 3;
+- the HTML reader inside a Foundry UI → after Phase 2 (Phase 3 hand review is the first user);
+- browser door (UI clicks), terminal (`exec`) tasks, office tasks → the phases that add those task types (Phase 5 or
+  a new phase); the container and networks from 2.5 are built to take them;
+- the platform line (see *Open research*).
+
+---
+
+## 2.0 Layout: Foundry 🔄
+
+**Goal:** the code has the shape and names of the application before we add to it.
+
+**Builds:**
+- Move `runner-ts/` to `foundry/runner/` (tests to `foundry/runner/test/`). Fix imports, the test command, and every
+  doc that names `runner-ts`.
+- A Python package `foundry` (`src/foundry/`) with a CLI entry: `uv run foundry --help`. Empty commands for now.
+- `src/sims/` stays: it holds the shared verifier library (`sims.verify`), which the env's control container mounts
+  at `/srv/sims/verify`, and `sims.check` / model access. No change to the env containers.
+- `scripts/setup-harness.sh`: on a fresh clone, init the submodule, check Node (`.nvmrc`) and Bun versions, install
+  the harness's dependencies, run the runner tests.
+- `CLAUDE.md`: a short section pointing to the harness's own skills and rules (`vendor/qvac-harness/CLAUDE.md`,
+  `vendor/qvac-harness/.claude/skills/`) and to this file while Phase 2 is open.
+- Experiment 02 keeps working (it imports from the new path) until 2.2 replaces it.
+
+**Decide first:** the folder names (`foundry/runner/` and `src/foundry/`) are a proposal.
+
+**Check:** `node --test foundry/runner/test/*.test.ts`, `uv run pytest`, and one experiment 02 run on
+`glm-5.3-flash` all pass; `grep -r runner-ts` finds nothing outside the change log.
+
+**Result:** —
+
+---
+
+## 2.1 Task format ⬜
+
+**Goal:** a task is data. The runner can run any task without code changes.
+
+**Builds:**
+- `tasks/<env>/<id>/task.yaml`, read by both Python and TypeScript. Proposed fields:
+
+  ```yaml
+  id: todo/001
+  version: 1                      # bump on any change to the prompt, seed facts or verifier
+  env: todo
+  prompt: Mark every overdue task in my Home list as done.
+  doors: [mcp]                    # how the model may act: mcp now; browser, exec, files later
+  tools:                          # allowlist: the only tools the model may be offered (2.4 enforces)
+    - todo__list_tasks
+    - todo__complete_task
+    - todo__create_task
+    - todo__update_task
+    - todo__delete_task
+  run:
+    defer: true                   # McpPlugin's deferred tools (deployment default)
+    max_tool_rounds: 10           # the harness default; long tasks may raise it
+  tags: [dates, filtering, traps]
+  ```
+
+  `tool_search` and other tools the harness adds itself are allowed by the runner, not listed per task.
+- The folder keeps `task.md` (for people: intent, traps, answer key), `verifier.py`, `gates.json`. The old plan's
+  `golden/` and `near_miss/` folders are not needed: `gates.json` already holds the correct and near-miss cases.
+- A loader in each language, with a schema check that rejects unknown or missing fields.
+- A **task hash**: sha256 over the task folder's files, recorded with every attempt (2.3), so a trajectory says
+  exactly which version of the task it ran.
+- Move todo/001 onto it; `task.md` loses its "The full task format comes in Phase 2" line.
+- The gate test also checks that every task folder has a valid `task.yaml`.
+
+**Decide first:** the field list above; whether `version` is kept by hand or the hash alone is enough.
+
+**Check:** loader tests pass in both languages; `uv run pytest tests/test_task_gates.py` passes.
+
+**Result:** —
+
+---
+
+## 2.2 Split control and runner; `foundry run` ⬜
+
+**Goal:** one command runs any task. Control does everything that needs the token; the runner only runs the model.
+
+**Builds:**
+- `uv run foundry run todo/001 [--model glm-5.3]`. Control:
+  1. loads `task.yaml` and `config/runner.json`;
+  2. checks the env's stack is up (`/health`), resets it (`/reset`), reads the world's date (`GET /meta/today`);
+  3. makes the attempt id `<UTC time>_<env>-<id>_<6 random hex>` (the random part is for Phase 3's parallel runs);
+  4. writes `runs/<id>/spec.json`: task id and hash, prompt, date, model choice, MCP URL, tool allowlist, run
+     settings. No secrets in it;
+  5. starts the runner (on the host with `node` in this sub-phase; in a container from 2.5) and waits;
+  6. checks health again, calls `/verify`, and decides the label (PASS / FAIL / INFRA) from health, the runner's
+     report and the verdict;
+  7. writes `runs/<id>/attempt.json` and exits 0 / 2 / 3 as today.
+- The runner (`foundry/runner/run.ts`): reads `spec.json`, freezes the harness clock at the given date, builds the
+  bridge tools, runs the harness, writes its logs, and writes a report of its own infra reasons. It no longer calls
+  the control door: `control.ts`'s reset and verify move to Python.
+- The labelling logic in `infra.ts` moves to Python (control decides the label); its tests move with it.
+- The model key still reaches the runner as an environment variable until 2.6.
+- Experiment 02 is deleted; `docs/00` §5 ("experiment vs task") is rewritten for the new command.
+
+**Decide first:** nothing new; the shape was agreed on 2026-12-09.
+
+**Check:**
+- `uv run foundry run todo/001` gives PASS on `glm-5.3-flash`, as experiment 02 did, with the same `toolsHash`;
+- a test that the runner's environment and `spec.json` carry no control token;
+- stopping the app stack before a run gives INFRA, not FAIL.
+
+**Result:** —
+
+---
+
+## 2.3 The event log ⬜
+
+**Goal:** one file per attempt records everything that happened, raw, in order. Every later format (the trajectory
+you read, training data, statistics) is built from it, and an old log stays readable when formats change.
+
+**Builds:**
+- `runs/<id>/events.jsonl`, one JSON object per line, appended as things happen (a crash keeps everything up to
+  the crash). Every line has:
+
+  | Field | Meaning |
+  |---|---|
+  | `v` | the log format version (starts at 1) |
+  | `seq` | one counter across the whole attempt, so order is exact across sources |
+  | `t` | time (ISO, UTC) |
+  | `source` | who saw it: `control`, `runner`, `harness`, `model`, `mcp` |
+  | `kind` | what it is (below) |
+
+- What each source records:
+
+  | Source | Kinds |
+  |---|---|
+  | `control` | `attempt-start` (the header: attempt id, task id + hash, env name + hash, SIMS commit + dirty, harness commit + dirty, runner image tag from 2.5, model choice and student profile, the date, the prompt, doors and allowlist), `health`, `reset`, `runner-start`, `runner-exit`, `verify` (full verdict), `label` |
+  | `runner` | `tools` (the definitions the model was offered, as rendered, with their hash), `approval` (tool, arguments, decision, who decided: today always the runner's auto-yes; closes old item R1), `report` (the runner's infra reasons), `error` |
+  | `harness` | every completion event as the harness emits it: tool calls, tool results (as the model saw them, plus untrimmed when they differ), fold summaries, metrics, errors, run start and end. Consecutive text or thinking pieces of one round are joined into one line (start and end times kept); nothing else is changed |
+  | `model` | each remote model request and answer, exactly as sent and received (what `model.jsonl` holds today) |
+  | `mcp` | each HTTP exchange with the MCP server (what `wire.jsonl` holds today) |
+
+- Two writers, never at the same time: control writes the opening lines, then the runner appends (it gets the next
+  `seq` in `spec.json`), then control appends the closing lines after the runner exits.
+- **Rules:** a log is never rewritten. Changes only add fields or kinds. A change that breaks readers raises `v`,
+  and readers keep reading the old version.
+- `model.jsonl` and `wire.jsonl` stop being written; their content is in the event log. `attempt.json` stays as a
+  short summary, and can be rebuilt from the log.
+- **Local runs:** check whether the harness's `captureInferenceCalls` option gives each request the local model is
+  sent, as an `inference-call` event. If it does, record it, and local runs carry their exact requests too. If not,
+  record what exists and note the gap.
+- A schema file for the line format, and a test that checks a real log against it.
+
+**Decide first:** `model.jsonl` and `wire.jsonl` replaced by the event log (proposed) or kept alongside it.
+
+**Check:**
+- a run on `glm-5.3-flash` produces a log that validates, with every model request, tool call, approval, MCP
+  exchange and the verdict in it;
+- a test rebuilds the list of model requests from the log and compares them with what was sent;
+- one local Qwen run, to see what the local path records.
+
+**Result:** —
+
+---
+
+## 2.4 Runner guards ⬜
+
+**Goal:** an attempt cannot silently run in a shape we did not intend. These are the open items carried over from
+the removed hardening sheet (R3, R4), widened.
+
+**Builds:**
+- **Tool allowlist:** before the first model request, the runner compares the tools it is about to offer with the
+  task's `tools` list (plus the harness's own `tool_search`). Any other tool, including `exec`, stops the attempt as
+  INFRA with a clear reason. This replaces the narrower "no `exec`" check.
+- **Local-model failures are INFRA:** a harness `error` event that is not the model's fault (load failure, engine
+  crash) labels the attempt INFRA, as remote failures already do.
+- **Harness version check:** an attempt on a harness checkout with local changes is refused unless the run says
+  `--dev`, and the log header records it either way. Data runs need a clean, known harness.
+
+**Check:** tests for each guard: an extra tool refused, a fake engine error labelled INFRA, a dirty harness refused
+without `--dev`.
+
+**Result:** —
+
+---
+
+## 2.5 The runner in a container ⬜
+
+**Goal:** the runner runs in its own Linux container, which can reach only the app's MCP door (and the model API
+until 2.6). Your Mac is no longer the machine the harness acts on.
+
+**Builds:**
+- `foundry/runner/Dockerfile`: Node 24.23 (`.nvmrc`) and Bun 1.4.4; the harness at the pinned commit; its
+  dependencies installed **inside** the image (the Mac's `node_modules` cannot be copied: native modules differ per
+  system; the harness ships Linux builds for x64 and arm64); the runner code.
+- **Image tag** = harness commit + a hash of the runner code. Recorded in the log header.
+- `foundry/runner/compose.yaml`: the runner service, merged with the app's own file
+  (`docker compose -f envs/todo/compose.yaml -f foundry/runner/compose.yaml run --rm runner`), so the app files do
+  not know about the runner.
+- **Two networks:**
+  - *agent* network: the runner and the MCP server only;
+  - *app* network: frontend, backend, db, control, and the MCP server.
+  The runner cannot reach the backend, the database or the control door. This needs the MCP service attached to
+  both networks in `envs/todo/compose.yaml` and `envs/_template/compose.yaml`.
+- Mounted into the runner: `runs/<id>/` (the log and spec, read-write) and an empty `/workspace` (unused in Phase 2;
+  the place file and office tasks will work in later).
+- `foundry run` starts the runner this way by default. `--host` runs it with `node` on the host, for local GGUF runs
+  on the Mac (Docker on macOS has no GPU access).
+- **Development:** a compose option mounts the runner source over the image's copy, so code changes need no rebuild.
+- `scripts/setup-harness.sh` gains the image build.
+
+**Decide first:** nothing new; see *Open research* for the platform line, which this sub-phase changes.
+
+**Note: the platform line changes here.** In the container the harness sees Linux, so the system prompt says "You
+run on Linux." instead of "You run on macOS.", and anything else the harness decides by platform may change too.
+Phase 2 does not change this setting; the log header records the platform and the full system prompt is in the log.
+Until the research is done, treat container runs as development runs, not training data.
+
+**Check:**
+- `uv run foundry run todo/001` with the runner in the container gives PASS on `glm-5.3-flash`;
+- the image tag is in the log header;
+- from inside the runner container, the backend, the database and the control door cannot be reached (a test
+  that tries and expects failure);
+- the image builds from a clean clone with only `git`, `docker` and `uv` installed.
+
+**Result:** —
+
+---
+
+## 2.6 Model proxy ⬜
+
+**Goal:** the runner holds no secret and has no internet. This matters most once the model gets a terminal: a
+command run by the model cannot then send anything out.
+
+**Builds:**
+- A small proxy service (in the runner's compose file) that holds the model API key and forwards requests to one
+  host only (`api-inference.bitdeer.ai`). The runner sends model requests to the proxy without a key.
+- The agent network becomes internal (no internet). The proxy is the only service on it with a way out.
+- The model log is unchanged: the runner still records each request and answer as it sends and receives them.
+
+**Decide first:** whether to do this in Phase 2 (proposed) or only before the first `exec` task. Skipping it is
+safe while only MCP tools are offered.
+
+**Check:** a test from inside the runner container that reaching the internet directly fails; a run still PASSes;
+the runner's environment carries no model key.
+
+**Result:** —
+
+---
+
+## 2.7 Terminal reader ⬜
+
+**Goal:** you can read one attempt from start to finish, and see clearly what the log holds.
+
+**Builds:**
+- `uv run foundry show <attempt id | latest> [--raw] [--thinking]`, built over the event log only.
+- What it prints, in order:
+  1. a header: task, model and window, date, harness and image versions, label;
+  2. the prompt as the model saw it (with the date stamp);
+  3. numbered steps, each marked with its source and time: model turns (text; thinking folded unless
+     `--thinking`), tool calls, approvals, tool results, summaries, errors, with tokens per model turn;
+  4. the final answer;
+  5. the verdict: reasons and warnings, then the label.
+- `--raw` prints the log line(s) under each step, so you can see exactly what was recorded.
+- Readable without colour (for logs and pipes) and with colour in a terminal.
+
+**Check:** you read one todo/001 trajectory end to end and can say what happened at each step without opening the
+raw files. This is docs/03's done-when for Phase 2.
+
+**Result:** —
+
+---
+
+## 2.8 Close Phase 2 ⬜
+
+**Builds:**
+- **Verifier sign-off:** you review `tasks/todo/001/verifier.py`; its "DRAFT for the owner's review" note is
+  replaced by your sign-off and the date.
+- `docs/00-project-overview.md`: how to run an attempt and read it, the event log, Foundry's two parts.
+- `docs/03-trajectory-framework-plan.md`: Phase 2 marked done with what was built and what changed; anything
+  carried forward added to the later phases.
+- Memory and `CLAUDE.md` pointers to this file removed.
+- **This file is deleted.**
+
+**Check:** you close Phase 2.
+
+**Result:** —
+
+---
+
+## Open research (not built in Phase 2)
+
+**The platform line.** The harness writes "You run on <OS>." into the system prompt, from `new Harness({ platform
+})` or, without it, the machine's OS (`vendor/qvac-harness/lib/prompt.ts`). The same setting also decides which
+skills are offered and how some tools behave. Decided on 2026-12-09: do not change it until we know everything it
+controls. Questions:
+- What does `platform` change in the harness: prompt line, skill filtering, `exec`, storage paths, GPU choice, more?
+- Which platforms does qvac deploy on?
+- What should training runs present? For terminal tasks the container's "Linux" is true and needed; for app tasks
+  it may be better to vary or omit. Must be settled before Phase 3 collects training data.
+
+---
+
+## Change log
+
+| Date | Change |
+|---|---|
+| 2026-12-09 | Created from the Phase 2 discussion: Foundry (control + runner), the event log, the runner container and networks, model proxy, terminal reader |

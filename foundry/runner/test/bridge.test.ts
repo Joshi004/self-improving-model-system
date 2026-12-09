@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { toSdkTool, type ToolExecuteContext } from '../../vendor/qvac-harness/index.ts'
+import { toSdkTool, type ToolExecuteContext } from '../../../vendor/qvac-harness/index.ts'
 import { BridgeSetupError, capped, createBridge, headerSubset, INFRA_META, type WireLine } from '../bridge.ts'
 import { type FakeOptions, startFake, type Fake } from './fake-mcp.ts'
 
@@ -121,7 +121,7 @@ test('setup fails loudly on a wrong tool count or an unreachable server', async 
   )
 })
 
-// --- B2: the wire log ----------------------------------------------------------------------
+// --- the wire log ---------------------------------------------------------------------------
 
 test('the wire log shows setup and the full first-call handshake, joined by callId and seq', async () => {
   const { bridge, call, lines } = await bridgeOn({ replies: { complete_task: () => ({ text: '{"done":true}' }) } })
@@ -222,7 +222,7 @@ test('a failed wire write leaves the tool result alone and makes the attempt inf
   assert.deepEqual(infra.reasons, ['bridge wire: disk full'])
 })
 
-// --- B3: the tool definitions the model saw -------------------------------------------------
+// --- the tool definitions the model saw ------------------------------------------------------
 
 test('the report keeps the rendered definitions the model saw, and the server listing as sent', async () => {
   const { bridge, tools } = await bridgeOn()

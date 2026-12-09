@@ -10,10 +10,10 @@
 // tool result. Never estimated from characters (harness rule).
 //
 // Every request is logged as one line (model.jsonl), and every failure to get an answer is an
-// infra reason (docs/04, R4): the attempt then says nothing about the model.
+// infra reason: the attempt then says nothing about the model.
 
-import { renderedTools } from '../vendor/qvac-harness/index.ts'
-import type { ModelRoundIo, ModelRoundPort, ModelRoundRequest, ModelRoundResult } from '../vendor/qvac-harness/index.ts'
+import { renderedTools } from '../../vendor/qvac-harness/index.ts'
+import type { ModelRoundIo, ModelRoundPort, ModelRoundRequest, ModelRoundResult } from '../../vendor/qvac-harness/index.ts'
 import type { RemoteModel } from './models.ts'
 
 type HarnessMessage = ModelRoundRequest['history'][number]

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { harnessPin } from '../provenance.ts'
 
 test('harnessPin names the submodule commit', () => {
-  const dir = fileURLToPath(new URL('../../vendor/qvac-harness/', import.meta.url))
+  const dir = fileURLToPath(new URL('../../../vendor/qvac-harness/', import.meta.url))
   const expected = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const pin = harnessPin()
   assert.equal(pin.commit, expected)

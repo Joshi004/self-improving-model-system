@@ -1,6 +1,6 @@
 // Which model a run uses, read from config/runner.json (docs/03, Phase 1.5; config/README.md).
 //
-// A local model runs on this machine. A remote model answers through runner-ts/openai-round.ts,
+// A local model runs on this machine. A remote model answers through foundry/runner/openai-round.ts,
 // while the harness runs the loop for its `student`: the student's prompts, tool rendering and
 // sampler, at the window `ctxSize` we simulate for it. That window is the only knob for
 // summarising: the harness folds at a fixed share of it (Fold.TIERS: 75–95%), so the teacher
@@ -8,7 +8,7 @@
 
 import { readFileSync } from 'node:fs'
 
-export const RUNNER_CONFIG = new URL('../config/runner.json', import.meta.url)
+export const RUNNER_CONFIG = new URL('../../config/runner.json', import.meta.url)
 
 // the harness never folds a window below this (Fold.FLOOR)
 export const MIN_CTX_SIZE = 4_096

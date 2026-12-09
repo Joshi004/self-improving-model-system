@@ -30,7 +30,8 @@ a checker we trust. Training has not started.
 | **Verifier** | The task's checker (`verifier.py`). It reads the database after the run and says PASS or FAIL. It never looks at what the model *said*. |
 | **Gates** | Tests for the verifier itself (`gates.json`). They prove the verifier fails on the start state, passes on correct end states, and fails on near misses. |
 | **Harness** | qvac-harness (`vendor/qvac-harness`). It runs the agent loop: sends the conversation to the model, runs the tools the model picks, sends the results back, and repeats. |
-| **Runner** | Our TypeScript code (`runner-ts/`) that sets the harness up, connects it to the environment and the model, and records everything. |
+| **Foundry** | The application that runs attempts and records them. Two parts: **control** (Python, `src/foundry/`, `uv run foundry`), which holds the secrets, resets and verifies; and the **runner**. Being built in Phase 2 (`docs/implementation/phase-2.md`). |
+| **Runner** | Foundry's TypeScript half (`foundry/runner/`): sets the harness up, connects it to the environment and the model, and records everything. |
 | **Experiment** | A runnable script that does one full attempt (`experiments/02-todo-mcp.ts`). Today it is the runner's entry point. |
 | **Attempt** | One run of one task by one model, from reset to verdict. It produces one folder in `runs/`. |
 | **Trajectory** | The full record of an attempt: every model request and answer, every tool call and result, the verdict. This is the future training data. |
@@ -49,13 +50,13 @@ a checker we trust. Training has not started.
  │                                                                          │
  │   experiments/02-todo-mcp.ts   (one attempt, start to finish)            │
  │        │                                                                 │
- │        ├── runner-ts/ ── qvac-harness (the agent loop)                   │
+ │        ├── foundry/runner/ ── qvac-harness (the agent loop)              │
  │        │                     │                    │                      │
  │        │                     │ model rounds       │ tool calls           │
  │        │                     ▼                    ▼                      │
- │        │       local Qwen3.5-2B       bridge (runner-ts/bridge.ts)       │
+ │        │       local Qwen3.5-2B       bridge (foundry/runner/bridge.ts)  │
  │        │       or GLM-5.3 on Bitdeer         │                           │
- │        │       (runner-ts/openai-round.ts)   │ MCP over HTTP             │
+ │        │       (openai-round.ts)             │ MCP over HTTP             │
  │        │                                     ▼                           │
  │        │      ┌──── Docker: envs/todo (one Compose project) ─────────┐   │
  │        │      │  mcp       :8100  agent's door (5 tools)             │   │
@@ -85,7 +86,7 @@ qvac-harness has its own MCP plugin, but it deliberately refuses to connect to s
 networks (a security rule for users' devices). Our environment runs on `localhost`. So the runner builds the MCP
 tools with the plugin's own code, which gives the same names and descriptions the model would see in deployment,
 and replaces only the network part with a fetch that can reach exactly one URL: the environment's MCP server. That
-is the bridge. Its problems and fixes are tracked in `docs/04-bridge-hardening.md`.
+is the bridge.
 
 ---
 
@@ -204,11 +205,12 @@ All set in `config/runner.json` (explained in `config/README.md`). Pick one per 
 | `glm-5.3-flash` | A smaller, faster GLM; currently the default. |
 
 How a remote model plugs in: the harness has a hook (`modelRound`) for "someone else answers this round". Our
-`runner-ts/openai-round.ts` uses it to send each round to Bitdeer. The harness keeps everything else: tools,
+`foundry/runner/openai-round.ts` uses it to send each round to Bitdeer. The harness keeps everything else: tools,
 summaries, nudges, limits. Each run is capped at 60 requests and 1.5M tokens.
 
 Summaries for remote models needed a harness change: until now, only local runs summarised. That change is on the
-harness branch `remote-round-fold`. It is not pushed and has no pull request yet; that waits for your go-ahead.
+harness branch `sims-research` on tetherto/qvac-harness, pushed and merged with main; SIMS points at it. No pull
+request to Tether's main yet.
 
 There is also the self-hosted Qwen3.8 on the GPU cluster (through a tunnel, `localhost:18012`). It has no tool
 calling, so it is not used for tasks yet.
@@ -236,8 +238,8 @@ The plan has phases (`docs/03-trajectory-framework-plan.md`). Each one is planne
 | Phase | What | Status |
 |---|---|---|
 | 0 | Model access, harness installed and pinned, first tool call inside the harness | ✅ done (12-01 to 12-03) |
-| 1 | The to-do environment, todo/001, the shared verifier, the bridge | 🟨 built 12-03; waits for your sign-off on the verifier |
-| 1.5 | The teacher through the harness: Bitdeer connector, model log, remote summaries, date fix | 🟨 built 12-05 to 12-06; harness PR not opened |
+| 1 | The to-do environment, todo/001, the shared verifier, the bridge | ✅ done (closed 12-09) |
+| 1.5 | The teacher through the harness: Bitdeer connector, model log, remote summaries, date fix | ✅ done (closed 12-09) |
 | 2 | Trajectory format and recorder, full task format, `run_task` command | ⬜ next |
 | 3 | Batches: many tasks × many attempts in parallel, one environment each; 15–20 tasks on two apps | ⬜ |
 | 4 | Teacher shaped more exactly like the student (its tokenizer, limits), spending cap per batch | ⬜ |
@@ -246,19 +248,18 @@ The plan has phases (`docs/03-trajectory-framework-plan.md`). Each one is planne
 | 7 | Distillation: train the student on the recordings, evaluate it inside qvac-harness | ⬜ |
 | 8 | Close the loop: the student makes its own data and improves in rounds | ⬜ |
 
-Bridge and runner problems found along the way are tracked in `docs/04-bridge-hardening.md`. Most are done or
-closed. Still open: R1 (approvals are not recorded), R3 (check that no `exec` tool is offered), and the local-model
-half of R4.
+The bridge hardening sheet (`docs/04`) was removed on 2026-12-09. Its open items are now in the plan: recording
+approvals, refusing an `exec` tool and labelling local-model failures INFRA (Phase 2); one stack per attempt and
+cancelling a run before verify (Phase 3).
 
 `docs/01-self-improvement-roadmap.md` is the original 9-week math/GRPO training plan. Whether it is replaced, paused
 or run alongside this one is still open.
 
 ### Waiting on you
 
-- [ ] Review and sign off: `tasks/todo/001/verifier.py`.
-- [ ] Say when to push the harness branch `remote-round-fold` and open its PR on tetherto/qvac-harness.
-- [ ] Choose the exact student models and their windows.
-- [ ] Say when to commit the current SIMS changes.
+- [ ] Commit the harness pointer in SIMS (`vendor/qvac-harness` → `sims-research`).
+- [ ] Later, not blocking: whether to open a PR from `sims-research` to Tether's main; the exact student models and
+      their windows (Phase 4).
 
 ### Next for Claude, once you decide
 
@@ -274,7 +275,7 @@ or run alongside this one is still open.
 | `docs/01-self-improvement-roadmap.md` | The original 9-week GRPO training plan (status open, see §11). |
 | `docs/02-learning-mode-agreement.md` | How we work: Claude builds and explains; you own verifiers and evaluation. |
 | `docs/03-trajectory-framework-plan.md` | **The current plan**, phase by phase, with a change log. |
-| `docs/04-bridge-hardening.md` | Every known runner/bridge problem, its fix and status. |
+| `docs/implementation/` | The zoomed-in plan of the phase in progress (now `phase-2.md`). Temporary: deleted when its phase closes. |
 | `notes/notes01.md` | Background: the goal, H Company's task factory, how the harness works, distillation ideas. |
 | `notes/notes02.md` | The harness inside SIMS, the toolchain, environment design, MCP. |
 | `notes/notes03.md` | Phase 1: the to-do app, why the bridge, the verifier structure, first results. |
@@ -283,7 +284,9 @@ or run alongside this one is still open.
 | `tasks/todo/001` | The task. |
 | `src/sims/verify/` | Shared verifier code (`world.check`). |
 | `src/sims/check.py`, `src/sims/models/` | Model connection checks (`uv run python -m sims.check`). |
-| `runner-ts/` | The runner: bridge, Bitdeer connector, clock, labels, logs. Tests in `runner-ts/test/`. |
+| `foundry/runner/` | Foundry's runner: bridge, Bitdeer connector, clock, labels, logs. Tests in `foundry/runner/test/`. It imports the harness by relative path. |
+| `src/foundry/` | Foundry control (`uv run foundry`). Commands are placeholders until Phase 2 builds them. |
+| `scripts/setup-harness.sh` | Fresh clone or check-up: harness submodule, Node and Bun versions, harness dependencies, `uv sync`, runner tests. |
 | `experiments/` | Runnable attempts. `02-todo-mcp.ts` is the one in use. |
 | `config/runner.json` | Which model runs, windows, budget. |
 | `tests/` | Verifier library tests and the gate test for all tasks. |
@@ -297,6 +300,9 @@ or run alongside this one is still open.
 From the `SIMS` folder:
 
 ```bash
+# 0. once per clone: harness, Node/Bun check, dependencies, runner tests
+scripts/setup-harness.sh
+
 # 1. start the app (once); watch it at http://localhost:3100
 cd envs/todo && docker compose up -d --build && cd ../..
 
@@ -307,7 +313,7 @@ MODEL=glm-5.3 node experiments/02-todo-mcp.ts
 # 3. checks that need no model
 uv run pytest tests/test_task_gates.py -q     # verifiers against correct and wrong end states
 uv run pytest envs/todo/tests -q              # the app and its tools
-node --test runner-ts/test/*.test.ts          # the runner
+node --test foundry/runner/test/*.test.ts     # the runner
 ```
 
 Then open the newest folder in `runs/`: `attempt.json` first, then `model.jsonl` to read what the model was sent and

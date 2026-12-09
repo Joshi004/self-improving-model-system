@@ -1,4 +1,4 @@
-// One label per attempt (docs/04, B1). INFRA means our env or runner failed, so the
+// One label per attempt: PASS, FAIL or INFRA. INFRA means our env or runner failed, so the
 // attempt says nothing about the model: keep it on disk, never use it as data.
 
 import type { BridgeReport } from './bridge.ts'
@@ -12,12 +12,12 @@ export interface AttemptFacts {
   // absent when the attempt stopped before the model finished
   readonly postHealth?: Health | undefined
   readonly bridge?: BridgeReport | undefined
-  // a remote model's report (docs/04, R4): a request that got no answer is ours, not the model's
+  // a remote model's report: a request that got no answer is ours, not the model's
   readonly model?: ModelReport | undefined
   // reset, bridge setup, a crashed run, verify: whatever stopped the attempt
   readonly errors: readonly string[]
   readonly verdict?: Verdict | undefined
-  // the world date the run was stamped with (runner-ts/clock.ts); the verifier must have used the same
+  // the world date the run was stamped with (foundry/runner/clock.ts); the verifier must have used the same
   readonly today?: string | undefined
 }
 

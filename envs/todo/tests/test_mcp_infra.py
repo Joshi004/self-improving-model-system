@@ -1,4 +1,4 @@
-"""The MCP server tells our failures apart from the agent's (docs/04, B1).
+"""The MCP server tells our failures apart from the agent's.
 
 In-process: the server module is loaded here and its backend client is swapped for a fake,
 so no stack is needed. The model sees only the text; the runner reads `_meta["sims/infra"]`.

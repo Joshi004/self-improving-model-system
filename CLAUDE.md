@@ -16,3 +16,21 @@ changes a PR, issue or release.
 ## Where things are
 
 Start with `docs/00-project-overview.md`. The current plan is `docs/03-trajectory-framework-plan.md`.
+
+The phase in progress has a zoomed-in implementation plan in `docs/implementation/` (now `phase-2.md`). Follow its
+*How to use this document* section. These files are temporary: deleted when their phase closes.
+
+Code layout:
+- `foundry/runner/`: Foundry's runner (TypeScript, Node 24.23 from `.nvmrc`). It imports the harness by relative
+  path (`../../vendor/qvac-harness/...`), not as a package. Tests: `node --test foundry/runner/test/*.test.ts`.
+- `src/foundry/`: Foundry control (Python, `uv run foundry`).
+- `src/sims/`: the shared verifier library (mounted into each env's control container) and model access.
+- A fresh clone, or a check that the toolchain is right: `scripts/setup-harness.sh`.
+
+## The harness (`vendor/qvac-harness`)
+
+- When changing files under `vendor/qvac-harness`, its own `vendor/qvac-harness/CLAUDE.md` applies on top of this
+  one: no AI attribution in its commits or PRs, branch names never contain `claude`, `codex` or `cursor`, and lint
+  and tests under Bare and Node before a change is done. Git stays read-only either way.
+- Its skills are in `vendor/qvac-harness/.claude/skills/` (`js-house-style`, `pr-create`, `pr-review`, and others).
+  Read the relevant one before writing or reviewing harness code.

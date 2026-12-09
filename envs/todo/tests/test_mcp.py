@@ -70,7 +70,7 @@ def test_update_can_clear_the_due_date(api):
 
 
 def test_tools_list_matches_snapshot(api):
-    """What the model is shown must not change by accident (docs/04, B1 and B3).
+    """What the model is shown must not change by accident.
 
     After a deliberate tool change: SIMS_UPDATE_SNAPSHOTS=1 uv run pytest -k snapshot
     """

@@ -83,7 +83,7 @@ Seen in a spike with a stub port:
 - todo/001 on GLM-5.3 (32K): 4 requests, 15 s, 8.5K prompt + 3.5K output tokens. Labelled FAIL: it
   also completed task 8, due on the env's "today" (12-03). The harness stamps the user turn with the
   machine's date (12-05); the model saw both dates.
-- Fixed 2026-12-06 (docs/04 R5): the runner reads the env's date (`GET /meta/today`) and freezes the harness
+- Fixed 2026-12-06: the runner reads the env's date (`GET /meta/today`) and freezes the harness
   clock (`now`) at it, 10:00 local. The model now sees "Thursday 2026-12-03" in the stamp and in the tools. Rerun:
   GLM-5.3 PASS (4 requests, 6.7K prompt + 0.8K output tokens, 6.5 s), GLM-5.3-Flash PASS (the config's default
   at the time; first reported here as local Qwen by mistake), task 8 left open in both.

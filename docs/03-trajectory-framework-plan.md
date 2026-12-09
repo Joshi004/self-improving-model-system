@@ -1,6 +1,6 @@
 # Trajectory Framework: Phased Plan (interim)
 
-**Status:** interim plan as of 2026-12-03. It will change as the work evolves. Each phase is outlined here and planned in detail ("zoomed in") when we start it. Decisions and background are in `notes/notes01.md` and `notes/notes02.md`.
+**Status:** interim plan as of 2026-12-09. Phases 0, 1 and 1.5 are done; Phase 2 is next. It will change as the work evolves. Each phase is outlined here and planned in detail ("zoomed in") when we start it. Decisions and background are in `notes/notes01.md` and `notes/notes02.md`.
 
 Working style: build-and-explain (`docs/02-learning-mode-agreement.md`). You own the verifiers and the evaluation.
 
@@ -35,7 +35,7 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
 | Area | Choice |
 |---|---|
 | Agent runtime | qvac-harness, a submodule at `vendor/qvac-harness`, pinned (`9d7193c8`); changes go on branches in `tetherto/qvac-harness` |
-| SIMS code | Python (orchestrator, environments, verifiers, data) + `runner-ts` (Node, uses the harness) |
+| SIMS code | Python (orchestrator, environments, verifiers, data) + `foundry/runner` (Node, uses the harness) |
 | Environments | One Docker Compose project per app: React + TS + Vite (nginx), FastAPI, Postgres 16, a FastMCP agent door, a control API |
 | Agent doors | MCP tools first, then browser as text; screenshots only if needed |
 | Teacher model | GLM-5.3 on Bitdeer (OpenAI-compatible, native tool calls), through the harness's `modelRound` callback |
@@ -51,7 +51,7 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
 - Experiment 01: a local Qwen3.5-2B solved a tool task inside the harness and the state check passed.
 - **Done when:** ✅ all of the above.
 
-### Phase 1: First environment, the to-do app as the template 🟨 built (2026-12-03); waiting for your sign-off
+### Phase 1: First environment, the to-do app as the template ✅ done (built 2026-12-03, closed 2026-12-09)
 - **Built:**
   - `envs/todo/` on the fixed stack: Postgres + FastAPI (with an activity log) + a React UI that refreshes live, in Compose.
   - The MCP server (5 tools, calling the backend).
@@ -70,26 +70,27 @@ Build a framework, modelled on H Company's Holo4 "Agentic Task Factory", that:
   - `defer: false`: **2/3**. The failed run over-completed (the "due today" trap, plus non-overdue tasks).
   - The verifier's verdict was right in all 6 runs.
 - **Done when:** you watch the model solve a task live in the UI, and the verifier (reading Postgres) gives the right verdict. ✅ (with `DEFER=0`)
-- **You own:** the first verifier. **To do: review and sign off on `tasks/todo/001/verifier.py`.**
+- **You own:** the first verifier. Accepted 2026-12-09: you watched the task get solved and closed the phase.
 - **Later option:** run the runner inside Docker for remote-teacher batches (Phase 3/4). Not for local GGUF: Docker on macOS has no GPU.
 
-### Phase 1.5: Teacher model through the harness 🟨 built (2026-12-05); harness PR not yet opened
+### Phase 1.5: Teacher model through the harness ✅ done (built 2026-12-05, closed 2026-12-09)
 Moved ahead of Phase 2 (it was most of Phase 4): the local 2B model cannot finish most tasks, so trajectories need a
 stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
 - **Built (SIMS):**
-  - `runner-ts/openai-round.ts`: the harness's `modelRound` port for an OpenAI-compatible model. The harness still runs
+  - `foundry/runner/openai-round.ts`: the harness's `modelRound` port for an OpenAI-compatible model. The harness still runs
     the loop (tools, approvals, `tool_search`, nudges); only each model round goes to Bitdeer. It sends the harness's
     structured history (`toolHistory`) and the tools as the harness renders them (`renderedTools`), streams thinking
     and text back, and reports the round's token counts as its stats. Retries 429/5xx/network twice; any failure to
     get an answer is an infra reason. The key goes only to `api-inference.bitdeer.ai`.
-  - `config/runner.json` (loaded by `runner-ts/models.ts`): which model runs (`"model": "local"` or a remote entry),
+  - `config/runner.json` (loaded by `foundry/runner/models.ts`): which model runs (`"model": "local"` or a remote entry),
     and per remote model the provider id, the student it stands in for, the simulated window (`ctxSize`), how to turn
     thinking off, a per-attempt budget (requests, tokens). `MODEL=<name>` overrides it for one run. See
     `config/README.md`.
   - `model.jsonl` per attempt (every request and answer, usage, timing) and a model report in `attempt.json`;
-    `label()` counts model infra reasons (docs/04 R4, remote side).
+    `label()` counts model infra reasons (remote side).
   - Experiment 02 runs whichever model `config/runner.json` names.
-- **Built (harness, branch `remote-round-fold`, not pushed):** opt-in `modelRoundSummary`. With it, a remote run
+- **Built (harness, branch `sims-research` on tetherto/qvac-harness, pushed and merged with main on 2026-12-09;
+  SIMS points at it):** opt-in `modelRoundSummary`. With it, a remote run
   folds its own rounds when the last round's token reading passes the student window's trigger (75–95% by window
   size), and the remote model writes the summary. Same fold code as a local run. ADR
   `docs/decisions/2026-12-05-the-owner-folds-a-remote-runs-rounds.md`.
@@ -102,26 +103,33 @@ stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
   - First run (todo/001, GLM-5.3, 32K): solved the task's intent in 4 requests, 15 s, but **FAIL**: it also
     completed task 8 (due "today"). The harness stamps the user turn with the machine's date (12-05) while the env's
     `today` is 12-03; the model noticed the mismatch. Fixed 2026-12-06: the run clock is frozen at the env's date
-    (docs/04 R5); rerun PASS on GLM-5.3 and GLM-5.3-Flash.
+    (`foundry/runner/clock.ts`); rerun PASS on GLM-5.3 and GLM-5.3-Flash.
   - Live fold check (GLM-5.3 at a 4K window, scratch script): folded at round 5 (3,576 → 2,240 tokens), and the
     answer needed a fact only the summary still carried: correct.
   - On real task work (todo/002, a long test task, GLM-5.3 at 16K, two runs): 2 summaries per run, and the
     summaries kept the facts the task needed. Both runs FAIL on the harness's 10 tool rounds. todo/002 was deleted
     on 2026-12-09, with everything it added (notes04 §8).
 - **Done when:** a task runs end to end on GLM-5.3 ✅; a long run summarises at the student window ✅ (todo/002,
-  since deleted);
-  the harness PR is open and SIMS pins it ☐.
-- **You decide:** the exact remote model names (each gets a tool-call and thinking-switch check), windows per
-  student, pushing the branch and opening the PR on tetherto/qvac-harness.
+  since deleted); the harness change is on a pushed branch and SIMS uses it ✅.
+- **Left for later, not blocking:** opening a PR from `sims-research` to Tether's main; the exact remote model
+  names (each gets a tool-call and thinking-switch check) and the window per student (Phase 4).
 
-### Phase 2: Trajectories and verifier gates ⬜
+### Phase 2: Trajectories and verifier gates 🔄
+**Zoomed in:** `docs/implementation/phase-2.md` (sub-phases 2.0–2.8; temporary, deleted when Phase 2 closes). It
+supersedes the list below where they differ.
 - **Builds:**
-  - `runner-ts/` (the harness linked as `@qvac/harness`) and `scripts/setup-harness.sh`.
+  - `foundry/runner/` (it reaches the harness by relative path, not an `@qvac/harness` link: decided in
+    sub-phase 2.0) and `scripts/setup-harness.sh`.
   - `SIMS/CLAUDE.md` and links to the harness skills.
   - A trajectory JSON format and recorder.
   - The task format (`tasks/<env>/<id>/`: `task.yaml`, verifier, golden state, near misses).
   - Gate tests.
   - `uv run python -m sims.run_task todo/001`.
+  - Open runner items, carried over from the bridge hardening sheet (`docs/04`, removed 2026-12-09; it is only in
+    git history and is no longer kept up to date):
+    - record every approval decision (today every tool call is approved and nothing is written down);
+    - refuse to start an attempt if an `exec` tool is offered (it could reach the control token);
+    - label an attempt INFRA when a local model fails (done for remote models only).
 - **Done when:** one trajectory can be read end to end; the gate tests pass for each task; you've signed off on the verifier.
 - **You own:** the verifiers and the gate rules.
 
@@ -131,8 +139,11 @@ stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
   - A result index and pass rates.
   - 15–20 hand-written tasks on the to-do app and a second app.
   - Faster resets (a template database) if needed.
+  - One stack per attempt also settles two runner rules carried over from the removed hardening sheet: no two
+    attempts share an env or an MCP session; and once runs get a time limit, a cancelled run is stopped before
+    verify so a late write cannot land in the next attempt.
   - Optional, for date variety in training data: seed dates stored as offsets from "today", and `SIMS_TODAY` picked
-    per attempt. The runner already stamps each run with the env's date (docs/04 R5) and verifiers work from
+    per attempt. The runner already stamps each run with the env's date (`foundry/runner/clock.ts`) and verifiers work from
     `world.today`, so only the seed changes.
 - **Done when:** 200 attempts complete, pass rates exist per task, and 20 trajectories have been read by hand.
 
@@ -140,7 +151,7 @@ stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
 The connector and the remote fold moved to Phase 1.5. What is left:
 - **Builds:**
   - Token counts in the student's tokenizer (today the window is read in the teacher's tokens).
-  - Fuller student profiles (tokenizer, reasoning cap, tool-result caps) beyond the window in `runner-ts/models.ts`.
+  - Fuller student profiles (tokenizer, reasoning cap, tool-result caps) beyond the window in `foundry/runner/models.ts`.
   - A spending cap across a batch (Phase 1.5 caps one attempt).
 - **Done when:** the Phase 3 tasks run with the teacher through the harness, shaped for the student, and recorded with their profile.
 - **You decide:** the spending cap, the student models and windows; you check GLM/Bitdeer terms for training on outputs.
@@ -187,7 +198,10 @@ The connector and the remote fold moved to Phase 1.5. What is left:
 | 2026-12-03 | First interim version, from the discussions in `notes01.md` and `notes02.md` |
 | 2026-12-03 | Phase 1 built. MCP door via a runner bridge (the harness refuses localhost MCP). Deferred tools vs `defer: false` finding. See `notes03.md` |
 | 2026-12-03 | Shared verifier structure (`src/sims/verify`, seed snapshot at reset, `gates.json` + generic gate test); two new principles. See `notes03.md` §10 |
+| 2026-12-09 | Phases 1 and 1.5 closed by you: the task solved live, the teacher called through the harness, summaries working. The harness change lives on the pushed branch `sims-research`; a PR to Tether's main is left for later. Next: Phase 2 |
 | 2026-12-09 | todo/002 deleted, with everything it added (seed rows 101–130, `get_task`, note previews, the UI clamp, `glm-5.3-16k`, the bigger budget, the `TASK` switch and summary recording in experiment 02). It had shown summaries working on real work. Next: Phase 2 |
 | 2026-12-06 | todo/002 added: a long task (30 Work tasks with long notes) sized past a 32K window, so a run must summarise. New MCP tool `get_task`; note previews in `list_tasks`; `glm-5.3-16k` entry; budget 150 requests / 4M tokens |
-| 2026-12-06 | One clock per attempt: the harness is stamped with the env's `today`, not the machine's (docs/04 R5). Phase 3 gains the optional relative-dates item |
+| 2026-12-06 | One clock per attempt: the harness is stamped with the env's `today`, not the machine's. Phase 3 gains the optional relative-dates item |
+| 2026-12-09 | Phase 2 started: zoomed-in plan in `docs/implementation/phase-2.md` (Foundry control + runner, one event log per attempt, runner in a container, terminal reader) |
+| 2026-12-09 | `docs/04-bridge-hardening.md` removed. Its open items moved here (Phase 2: approvals, `exec` check, local-model INFRA; Phase 3: one stack per attempt, cancel before verify). References to it in code and docs reworded |
 | 2026-12-05 | Phase 1.5 added (teacher through the harness, moved ahead of Phase 2) and built: Bitdeer connector, model log, remote fold as an opt-in harness branch. Phase 4 reduced to what is left |

@@ -4,7 +4,7 @@ Never SQL: the agent obeys the same rules as a person using the UI, and every ch
 makes is logged with actor "agent". The tool descriptions are all the model knows about the
 app, so they are written like documentation, and errors say how to recover.
 
-Two kinds of error (docs/04, B1):
+Two kinds of error:
 - the agent's mistake (a bad id, a missing field): a ToolError whose text helps it recover;
 - our failure (backend down, slow or broken, a bug here): every tool is `infra_guarded`, so
   the model sees only the SDK's usual "Error executing tool <name>", and the result carries
@@ -32,7 +32,7 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://backend:8080")
 api = httpx.Client(base_url=BACKEND_URL, headers={"X-Actor": "agent"}, timeout=10)
 log = logging.getLogger("todo.mcp")
 
-# The contract with runner-ts/bridge.ts: do not rename.
+# The contract with foundry/runner/bridge.ts: do not rename.
 INFRA_META = "sims/infra"
 
 

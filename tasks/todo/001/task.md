@@ -19,6 +19,6 @@
 
 **Traps:** task 8 (due today), task 7 (already done), and overdue tasks in other lists (1, 11).
 
-**Date:** the runner stamps the prompt with the world's today (`[Current local time: Thursday 2026-12-03 10:00:00 ...]`), never the machine's, so the task means the same on any day it runs (docs/04 R5).
+**Date:** the runner stamps the prompt with the world's today (`[Current local time: Thursday 2026-12-03 10:00:00 ...]`), never the machine's, so the task means the same on any day it runs (`foundry/runner/clock.ts`).
 
 **Verifier:** `verifier.py` decides the targets and expects `done = true` on each; the shared `world.check` (`src/sims/verify`) fails any other change. **Gates:** `gates.json` (3 correct cases, 7 near misses), run by `uv run pytest tests/test_task_gates.py`. The full task format comes in Phase 2.

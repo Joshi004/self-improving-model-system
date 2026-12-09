@@ -1,28 +1,28 @@
-// The runner-side MCP bridge (docs/03 decision of 2026-12-03, docs/04 hardening sheet).
+// The runner-side MCP bridge (docs/03 decision of 2026-12-03).
 //
 // qvac-harness refuses MCP servers on localhost or private addresses, so McpPlugin cannot
 // reach a Docker env. We build the tools with McpPlugin's OWN code (listServerTools +
 // serverTool), so the model sees exactly what it would see in deployment, and swap only the
 // transport: each call goes through a fetch that reaches this one fixed URL and nothing else.
 //
-// B1: the bridge also records every call and classifies it, so an attempt where our env
+// Labels: the bridge also records every call and classifies it, so an attempt where our env
 // failed is labelled INFRA instead of being counted as the model's failure. What the model
 // receives is never changed.
 //
-// B2: every HTTP exchange (setup and tool calls) is also handed to an optional wire sink as one
-// line: request and response bodies (capped), session ids, times. runner-ts/wire.ts writes them
+// Wire log: every HTTP exchange (setup and tool calls) is also handed to an optional wire sink as one
+// line: request and response bodies (capped), session ids, times. foundry/runner/wire.ts writes them
 // to the attempt's wire.jsonl; `seq` joins a line to its Exchange in attempt.json.
 //
-// B3: the report also keeps the tool definitions the model was given, as the harness renders
+// Tool definitions: the report also keeps the tool definitions the model was given, as the harness renders
 // them (toSdkTool), with the server's own listing and a hash, so every attempt can later be turned
 // into a training example with the definitions it really ran with.
 
 import { createHash } from 'node:crypto'
-import { toSdkTool } from '../vendor/qvac-harness/index.ts'
-import type { ToolDefinition, ToolExecuteContext, ToolFetch, ToolFetchInit } from '../vendor/qvac-harness/index.ts'
-// Internal to the harness (not its public API): re-check on every pin bump (docs/04, B11).
-import { listServerTools, serverTool } from '../vendor/qvac-harness/plugins/mcp/server.ts'
-import type { McpServerConfig } from '../vendor/qvac-harness/plugins/mcp/server.ts'
+import { toSdkTool } from '../../vendor/qvac-harness/index.ts'
+import type { ToolDefinition, ToolExecuteContext, ToolFetch, ToolFetchInit } from '../../vendor/qvac-harness/index.ts'
+// Internal to the harness (not its public API): re-check on every pin bump (run one attempt, compare toolsHash).
+import { listServerTools, serverTool } from '../../vendor/qvac-harness/plugins/mcp/server.ts'
+import type { McpServerConfig } from '../../vendor/qvac-harness/plugins/mcp/server.ts'
 
 // The env's own failures carry this in the tool result's _meta (envs/*/mcp/server.py).
 export const INFRA_META = 'sims/infra'
@@ -74,13 +74,13 @@ export interface BridgeOptions {
   readonly name: string
   // the env's MCP endpoint: the only URL the bridge will reach
   readonly url: string
-  // until the tool lock file (B3), the number of tools the env must list
+  // the number of tools the env must list
   readonly expectedTools: number
   // McpPlugin's default is deferred: tool names first, schemas through tool_search
   readonly defer?: boolean
   readonly timeoutMs?: number
   readonly setupTimeoutMs?: number
-  // B2: where each exchange's wire line goes (runner-ts/wire.ts); no record when absent
+  // where each exchange's wire line goes (foundry/runner/wire.ts); no record when absent
   readonly wire?: WireSink
   // bodies longer than this many UTF-8 bytes are cut in the wire line, never in what the model sees
   readonly wireBodyLimit?: number

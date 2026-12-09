@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
-import { currentTimeAnnotation } from '../../vendor/qvac-harness/lib/prompt.ts'
+import { currentTimeAnnotation } from '../../../vendor/qvac-harness/lib/prompt.ts'
 import { frozenClock, localIso, worldToday } from '../clock.ts'
 
 async function withApi(answer: (url: string) => { status: number; body: string } | null, run: (url: string) => Promise<void>) {

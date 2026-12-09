@@ -4,7 +4,7 @@ Tool design rules (notes02 §9): mirror what a UI user can do; write description
 documentation; errors say how to recover; 3-6 tools, sized sensibly.
 See envs/todo/mcp/server.py for the full pattern (_call, ToolError, Annotated Field docs).
 
-Infra rule (docs/04, B1), required: every tool is `@infra_guarded`, and every backend request
+Infra rule, required: every tool is `@infra_guarded`, and every backend request
 goes through `_call`. The agent's mistakes raise ToolError (text it can recover from); our
 failures (backend down, slow, 5xx, unreadable answer, a bug here) come back as the SDK's usual
 "Error executing tool <name>" plus `_meta["sims/infra"]`, which the runner reads to label the
@@ -33,7 +33,7 @@ api = httpx.Client(
 log = logging.getLogger("APP.mcp")
 mcp = MCPServer("APP", instructions="One sentence on what this app is.")
 
-# --- infra marking: the contract with runner-ts/bridge.ts, keep as is -------------------------
+# --- infra marking: the contract with foundry/runner/bridge.ts, keep as is --------------------
 
 INFRA_META = "sims/infra"
 
