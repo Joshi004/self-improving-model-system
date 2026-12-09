@@ -164,7 +164,7 @@ test('the wire log shows setup and the full first-call handshake, joined by call
   assert.match(retried.response!.body, /\{\\"done\\":true\}/)
   assert.equal(retried.response!.headers['content-type'], 'text/event-stream')
 
-  // attempt.json's exchange summary points at the same lines
+  // the report's exchange summary points at the same lines
   assert.deepEqual(bridge.report().calls[0].exchanges.map((e) => e.seq), calls.map((line) => line.seq))
   assert.deepEqual(bridge.report().setup.map((e) => e.seq), setup.map((line) => line.seq))
 })

@@ -14,11 +14,13 @@ it for the long term.
 ## How to use this document
 
 **For you:** read *Where we end up* for the picture, then the status table. Each sub-phase says what gets built,
-why, and the check that closes it. You close a sub-phase; Claude proposes closing it.
+why, and the check that closes it. Since 2026-12-09, Claude closes a sub-phase once its check passes; verifier
+sign-off and gate rules stay yours.
 
 **For Claude:**
 - Work on one sub-phase at a time, in order, unless the owner says otherwise. Do not start the next one before the
-  current one's check passes and the owner has closed it.
+  current one's check passes and it is closed. Close it yourself when the check passes, but stop for the owner on
+  *Decide first* items and on verifier sign-off.
 - Before starting a sub-phase, re-read it here and settle its *Decide first* items with the owner.
 - When a sub-phase closes, update its status in the table and in its heading, and write the outcome in its
   *Result* line (what was built, what changed from the plan). Record changes of plan in the change log at the end.
@@ -34,9 +36,9 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | Sub-phase | What | Status |
 |---|---|---|
 | 2.0 | Layout: `runner-ts` becomes Foundry; setup script; CLAUDE.md links | ✅ |
-| 2.1 | Task format: `task.yaml`, loader, tool allowlist | 🔄 |
-| 2.2 | Split control and runner; `uv run foundry run <task>` | 🔄 |
-| 2.3 | The event log: one `events.jsonl` per attempt | ⬜ |
+| 2.1 | Task format: `task.yaml`, loader, tool allowlist | ✅ |
+| 2.2 | Split control and runner; `uv run foundry run <task>` | ✅ |
+| 2.3 | The event log: one `events.jsonl` per attempt | ✅ |
 | 2.4 | Runner guards: tool allowlist, local-model INFRA, harness version check | ⬜ |
 | 2.5 | The runner in a container, on its own network | ⬜ |
 | 2.6 | Model proxy: the runner holds no key and has no internet | ⬜ |
@@ -133,7 +135,7 @@ harness's `bench` tests (20 skips); not changed here.
 
 ---
 
-## 2.1 Task format 🔄
+## 2.1 Task format ✅
 
 **Goal:** a task is data. The runner can run any task without code changes.
 
@@ -173,7 +175,7 @@ harness's `bench` tests (20 skips); not changed here.
 
 **Check:** `uv run pytest tests/test_task_format.py tests/test_task_gates.py` passes.
 
-**Result:** draft, for you to close. Built: `tasks/todo/001/task.yaml`; `src/foundry/task.py` (`load_task`,
+**Result:** closed 2026-12-09. Built: `tasks/todo/001/task.yaml`; `src/foundry/task.py` (`load_task`,
 `task_hash`, `task_dirs`; PyYAML added); `tests/test_task_format.py` (todo/001 loads, 26 refusal cases
 with the field named, the hash follows only `task.yaml` and `verifier.py`); `tests/test_task_gates.py` checks that
 every task folder is complete, without needing the stack. todo/001's hash: `sha256:a569164…`. Changes from the plan:
@@ -183,7 +185,7 @@ carries its own prompt until 2.2 deletes it.
 
 ---
 
-## 2.2 Split control and runner; `foundry run` 🔄
+## 2.2 Split control and runner; `foundry run` ✅
 
 **Goal:** one command runs any task. Control does everything that needs the token; the runner only runs the model.
 
@@ -212,7 +214,7 @@ carries its own prompt until 2.2 deletes it.
 - a test that the runner's environment and `spec.json` carry no control token;
 - stopping the app stack before a run gives INFRA, not FAIL.
 
-**Result:** draft, for you to close. Built: control in `src/foundry/` (`control.py`: the env's doors over httpx,
+**Result:** closed 2026-12-09. Built: control in `src/foundry/` (`control.py`: the env's doors over httpx,
 ports and token from `envs/<env>/.env`; `models.py`: picks the `config/runner.json` entry; `label.py`: the label
 rules from `infra.ts`; `attempt.py`: one attempt; `cli.py`: `foundry run <task> [--model] [--timeout]`). The
 runner's entry is `foundry/runner/run.ts`, reading `spec.json` through `spec.ts`; it writes `runner-report.json`
@@ -231,7 +233,7 @@ task lists (comparing names stays in 2.4); `task.yaml`'s `max_tool_rounds` now r
 
 ---
 
-## 2.3 The event log ⬜
+## 2.3 The event log ✅
 
 **Goal:** one file per attempt records everything that happened, raw, in order. Every later format (the trajectory
 you read, training data, statistics) is built from it, and an old log stays readable when formats change.
@@ -269,7 +271,9 @@ you read, training data, statistics) is built from it, and an old log stays read
   record what exists and note the gap.
 - A schema file for the line format, and a test that checks a real log against it.
 
-**Decide first:** `model.jsonl` and `wire.jsonl` replaced by the event log (proposed) or kept alongside it.
+**Decide first:** settled with you on 2026-12-09: `model.jsonl`, `wire.jsonl` and `runner-report.json` are replaced
+by the event log; `captureInferenceCalls` is on for local and remote runs; control reads the runner's report from
+the log, and `attempt.json` becomes a short summary built from it.
 
 **Check:**
 - a run on `glm-5.3-flash` produces a log that validates, with every model request, tool call, approval, MCP
@@ -277,7 +281,39 @@ you read, training data, statistics) is built from it, and an old log stays read
 - a test rebuilds the list of model requests from the log and compares them with what was sent;
 - one local Qwen run, to see what the local path records.
 
-**Result:** —
+**Result:** closed 2026-12-09 by Claude (check passed). Built:
+- Runner: `foundry/runner/events.ts` (the log writer, text joining); `foundry/runner/attempt.ts` (the attempt's
+  body, importable, so the end-to-end test can point it at a fake model); `run.ts` is the command around it.
+  `spec.json` is version 2 with `log.nextSeq`. Deleted: `wire.ts`, `provenance.ts` and their tests.
+- Control: `src/foundry/events.py` (writer, resume after the runner, reader, `validate`, `runner_report`,
+  `summary`; `uv run python -m foundry.events runs/<id>` checks one log); `src/foundry/provenance.py` (SIMS and
+  harness commits, the env hash); `attempt.py` writes a line at each step and `attempt.json` from the log.
+- Schema: `foundry/schema/events.v1.schema.json`.
+- Tests: `foundry/runner/test/events.test.ts` and `attempt.test.ts`, in which the model requests rebuilt from the
+  log equal the ones the fake server received; `tests/test_event_log.py` with one real log as a fixture
+  (`tests/fixtures/events/todo-001-glm-5.3-flash/`). 55 runner tests, 240 Python tests.
+
+Check:
+- PASS on `glm-5.3-flash` (`2026-12-09T11-59-29Z_todo-001_b989e5`), `toolsHash` `sha256:4b9100c3…` as in 2.2. The
+  log has 53 lines and about 100 KB, and validates. It holds the system prompt (in `inference-call`), 4 model
+  requests, 3 approvals, 9 MCP exchanges and the verdict.
+- With the stack stopped: INFRA, exit 3, and a valid 3-line log (header, health, label).
+- Local Qwen (`--model local`, `2026-12-09T12-00-16Z_todo-001_343867`): FAIL. The model listed the tasks, then
+  asked instead of acting. Its log validates.
+  - What a local run records: per round, `inference-call` (the messages, tools and sampler settings, and the cache
+    prefix key) and `inference-sent` (prompt, generated and cached tokens, time to first token, outcome).
+  - The gap: the prompt text after the chat template is applied (what the engine tokenises) is not recorded,
+    and `sentMessages` is absent for this model. Remote runs get `inference-call` but no `inference-sent`; their
+    tokens are in the `model` lines.
+
+Changes from the plan:
+- The world's date has its own `today` line, after the header.
+- Each line's content sits under `data`.
+- `runner-report.json` is gone: the runner's report is its last log line.
+- `attempt.json` is a short summary built by `summary()` from the log. It drops the bridge and model reports and
+  the tool definitions, which are in the log.
+- `jsonschema` is a main dependency, not dev only, because `python -m foundry.events` uses it.
+- The runner no longer reads git: control records the harness commit in the header.
 
 ---
 
@@ -427,3 +463,6 @@ controls. Questions:
 | 2026-12-09 | 2.0 closed. Folder names `foundry/runner/` and `src/foundry/` confirmed. The runner keeps relative imports of the harness instead of the `@qvac/harness` link docs/03 once listed (notes02 option 2 instead of option 1). The CLI uses argparse |
 | 2026-12-09 | 2.1 decisions: the `task.yaml` loader is Python only (the runner reads `spec.json` from 2.2, so it needs no YAML parser); no `version` field; the task hash covers `task.yaml` and `verifier.py` only (not `task.md`, `gates.json`) |
 | 2026-12-09 | 2.2 built (draft): control resolves the model entry into `spec.json`; the runner reports back in `runner-report.json`; the runner's environment is built from nothing; `--timeout` added; experiment 02, `control.ts`, `infra.ts`, `dotenv.ts` deleted |
+| 2026-12-09 | 2.1 and 2.2 closed by the owner. From now on Claude closes a sub-phase once its check passes; verifier sign-off and gate rules stay the owner's |
+| 2026-12-09 | 2.3 decisions: the event log replaces `model.jsonl`, `wire.jsonl` and `runner-report.json`; inference calls captured on every run; `attempt.json` built from the log |
+| 2026-12-09 | 2.3 closed by Claude. Changes from the plan: a separate `today` line; line content under `data`; the runner's report is a log line; `jsonschema` a main dependency; control, not the runner, records the harness commit |

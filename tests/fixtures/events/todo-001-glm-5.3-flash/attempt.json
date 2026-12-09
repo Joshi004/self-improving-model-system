@@ -1,0 +1,131 @@
+{
+  "v": 1,
+  "attemptId": "2026-12-09T11-59-29Z_todo-001_b989e5",
+  "task": "todo/001",
+  "taskHash": "sha256:a56916441a93e204e9ffc005af84389fc42253b1db3d8af00da7ad453a4b0dbb",
+  "env": "todo",
+  "envHash": "sha256:31c6acb694a7619d1a9419bd512fc7cf7246866bd180988f1ca9749b77ccd765",
+  "model": "Qwen3.5-2B-Q4_K_M",
+  "modelChoice": {
+    "name": "glm-5.3-flash",
+    "type": "remote",
+    "source": "--model"
+  },
+  "remote": {
+    "name": "glm-5.3-flash",
+    "remoteId": "zai-org/GLM-5.3-Flash",
+    "ctxSize": 32768
+  },
+  "prompt": "Mark every overdue task in my Home list as done.",
+  "clock": {
+    "today": "2026-12-03",
+    "stampedAt": "2026-12-03T10:00:00+04:00",
+    "source": "GET /meta/today"
+  },
+  "defer": true,
+  "maxToolRounds": 10,
+  "toolsHash": "sha256:4b9100c3cbbbcc9ac78fec2d13d2b2ce4a5df652419923027d656344cb9d2b10",
+  "sims": {
+    "commit": "51e66af01b3e3d8caf314c995e300956550ea297",
+    "dirty": true
+  },
+  "harness": {
+    "commit": "9f36786d0112cadec55547acebd60abe02460873",
+    "dirty": false
+  },
+  "image": null,
+  "startedAt": "2026-12-09T11:59:29.300Z",
+  "durationMs": 5918,
+  "label": "PASS",
+  "reasons": [],
+  "verdict": {
+    "task": "todo/001",
+    "passed": true,
+    "reasons": [],
+    "warnings": [],
+    "details": {
+      "today": "2026-12-03",
+      "targets": [
+        5,
+        6
+      ],
+      "done_now": [
+        3,
+        5,
+        6,
+        7,
+        13
+      ],
+      "expected": [
+        "Change('tasks', 5, done=True)",
+        "Change('tasks', 6, done=True)"
+      ],
+      "changes": [
+        {
+          "table": "tasks",
+          "key": 5,
+          "kind": "changed",
+          "columns": {
+            "done": [
+              false,
+              true
+            ]
+          }
+        },
+        {
+          "table": "tasks",
+          "key": 6,
+          "kind": "changed",
+          "columns": {
+            "done": [
+              false,
+              true
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "health": {
+    "before": {
+      "ok": true,
+      "services": {
+        "db": "ok",
+        "backend": "ok",
+        "mcp": "ok"
+      }
+    },
+    "after": {
+      "ok": true,
+      "services": {
+        "db": "ok",
+        "backend": "ok",
+        "mcp": "ok"
+      }
+    }
+  },
+  "toolCalls": 4,
+  "toolOutcomes": {
+    "ok": 3,
+    "tool_error": 0,
+    "infra": 0
+  },
+  "modelUsage": {
+    "requests": 4,
+    "usage": {
+      "prompt": 5586,
+      "completion": 432,
+      "reasoning": 218,
+      "cached": 0
+    },
+    "budgetHit": null
+  },
+  "runner": {
+    "exitCode": 0,
+    "durationMs": 5749,
+    "cutOff": false
+  },
+  "spec": "spec.json",
+  "log": "events.jsonl",
+  "lines": 53
+}

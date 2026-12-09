@@ -15,6 +15,7 @@ import pytest
 
 from foundry.attempt import RunnerExit, attempt_id, run_attempt, runner_env
 from foundry.control import ControlError, Health
+from foundry.events import EVENTS_FILE, EventLog, read_events, validate
 from foundry.models import ModelChoice, choose_model
 from foundry.task import load_task
 
@@ -80,10 +81,12 @@ class FakeDoors:
 
 @dataclass
 class FakeRunner:
-    """Records what it was given, and writes a report as run.ts does (or not)."""
+    """Records what it was given, and appends its lines to the event log as run.ts does (or not)."""
 
     infra_reasons: list[str] = field(default_factory=list)
     write_report: bool = True
+    # a runner killed mid-line: its last line has no end
+    cut_off: bool = False
     exit_code: int | None = 0
     reason: str | None = None
     spec: dict[str, Any] | None = None
@@ -94,21 +97,40 @@ class FakeRunner:
         self.spec_text = spec.read_text()
         self.spec = json.loads(self.spec_text)
         self.env = env
+        log = EventLog(spec.parent / EVENTS_FILE, next_seq=self.spec["log"]["nextSeq"])
+        start = {
+            "spec": 2,
+            "attemptId": self.spec["attemptId"],
+            "node": "v24",
+            "platform": "darwin",
+            "arch": "arm64",
+        }
+        log.append("runner", "start", start)
+        log.append(
+            "harness",
+            "content",
+            {"round": 1, "text": "Done.", "pieces": 2, "tStart": "x", "tEnd": "y"},
+        )
         if self.write_report:
             report = {
-                "v": 1,
                 "attemptId": self.spec["attemptId"],
                 "infraReasons": self.infra_reasons,
                 "toolCalls": 3,
                 "toolsHash": "sha256:tools",
                 "clock": {"today": "2026-12-03", "stampedAt": "2026-12-03T10:00:00+00:00"},
-                "harness": {"commit": "abc", "dirty": False},
-                "wire": "wire.jsonl",
-                "modelLog": "model.jsonl",
-                "bridge": {"calls": [{"outcome": "ok"}], "infra": {"ok": True, "reasons": []}},
+                "startedAt": "2026-12-09T10:00:00.000Z",
+                "durationMs": 5,
+                "bridge": {
+                    "setup": [],
+                    "calls": [{"outcome": "ok"}, {"outcome": "ok"}, {"outcome": "tool_error"}],
+                    "infra": {"ok": True, "reasons": []},
+                },
                 "modelReport": None,
             }
-            (spec.parent / "runner-report.json").write_text(json.dumps(report))
+            log.append("runner", "report", report)
+        if self.cut_off:
+            with log.path.open("a") as out:
+                out.write('{"v":1,"seq":99,"t":"2026-12-09T10:0')
         return RunnerExit(self.exit_code, self.reason, 5)
 
 
@@ -138,6 +160,61 @@ def test_a_clean_attempt_passes_and_records_everything(tmp_path: Path) -> None:
     assert summary["modelChoice"] == {"name": "glm-5.3-flash", "type": "remote", "source": "config"}
     assert summary["model"] == "Qwen3.5-2B-Q4_K_M"
     assert summary["runner"]["exitCode"] == 0
+    assert summary["toolOutcomes"] == {"ok": 2, "tool_error": 1, "infra": 0}
+    assert summary["log"] == "events.jsonl"
+    for old in ("runner-report.json", "wire.jsonl", "model.jsonl"):
+        assert not (result.dir / old).exists()
+
+
+def test_the_log_holds_both_writers_in_one_order(tmp_path: Path) -> None:
+    result = attempt(tmp_path, FakeDoors(), FakeRunner())
+    log = result.dir / EVENTS_FILE
+    assert validate(log) == []
+    events = read_events(log)
+    assert [e["seq"] for e in events] == list(range(len(events)))
+    assert [(e["source"], e["kind"]) for e in events] == [
+        ("control", "attempt-start"),
+        ("control", "health"),
+        ("control", "reset"),
+        ("control", "today"),
+        ("control", "runner-start"),
+        ("runner", "start"),
+        ("harness", "content"),
+        ("runner", "report"),
+        ("control", "runner-exit"),
+        ("control", "health"),
+        ("control", "verify"),
+        ("control", "label"),
+    ]
+    header = events[0]["data"]
+    task = load_task("todo/001")
+    assert header["task"] == {"id": "todo/001", "env": "todo", "hash": task.hash}
+    assert header["env"]["name"] == "todo" and header["env"]["hash"].startswith("sha256:")
+    assert header["model"] == REMOTE.as_spec()
+    assert header["tools"] == list(task.tools) and header["doors"] == ["mcp"]
+    assert header["image"] is None
+    assert set(header["sims"]) == set(header["harness"]) == {"commit", "dirty"}
+    assert events[4]["data"]["nextSeq"] == 5
+    assert events[8]["data"] == {
+        "exitCode": 0,
+        "reason": None,
+        "durationMs": 5,
+        "lastSeq": 7,
+        "cutOff": False,
+    }
+    assert events[-1]["data"] == {"label": "PASS", "reasons": []}
+    assert TOKEN not in log.read_text()
+
+
+def test_a_cut_off_runner_line_is_closed_and_reported_not_rewritten(tmp_path: Path) -> None:
+    result = attempt(tmp_path, FakeDoors(), FakeRunner(cut_off=True))
+    log = result.dir / EVENTS_FILE
+    text = log.read_text()
+    assert '{"v":1,"seq":99,"t":"2026-12-09T10:0\n' in text, "the cut line is kept as it was"
+    exit_line = next(e for e in read_events(log) if e["kind"] == "runner-exit")
+    assert exit_line["data"]["cutOff"] is True and exit_line["seq"] == 8
+    assert validate(log) == []
+    assert result.labelled.label == "PASS"
 
 
 def test_a_failed_verdict_is_fail(tmp_path: Path) -> None:
@@ -157,6 +234,7 @@ def test_the_spec_carries_the_task_and_model(tmp_path: Path) -> None:
     assert spec["run"] == {"defer": True, "maxToolRounds": 10}
     assert spec["mcp"] == {"name": "todo", "url": "http://localhost:8100/mcp"}
     assert spec["model"] == REMOTE.as_spec()
+    assert spec["v"] == 2 and spec["log"] == {"nextSeq": 5}
 
 
 def test_the_runner_gets_no_control_token(tmp_path: Path) -> None:
@@ -191,6 +269,13 @@ def test_an_env_down_before_the_start_is_infra_and_nothing_runs(tmp_path: Path) 
     assert doors.calls == ["health"], "no reset, no verify"
     assert runner.spec is None, "the runner never started"
     assert json.loads((result.dir / "attempt.json").read_text())["label"] == "INFRA"
+    events = read_events(result.dir / EVENTS_FILE)
+    assert [(e["source"], e["kind"]) for e in events] == [
+        ("control", "attempt-start"),
+        ("control", "health"),
+        ("control", "label"),
+    ]
+    assert validate(result.dir / EVENTS_FILE) == []
 
 
 def test_a_runner_without_a_report_is_infra(tmp_path: Path) -> None:

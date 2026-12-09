@@ -1,0 +1,846 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sims.local/foundry/events.v1.schema.json",
+  "title": "One line of an attempt's event log (runs/<attempt>/events.jsonl), version 1",
+  "description": "Written by foundry/runner/events.ts and src/foundry/events.py. Strict on the envelope; for control, runner, model and mcp lines the data's required fields are checked, and further fields are allowed (a log only gains fields). Harness lines carry the harness's CompletionEvent without its type, as the harness emits it, so only its shape as an object is checked.",
+  "type": "object",
+  "required": [
+    "v",
+    "seq",
+    "t",
+    "source",
+    "kind",
+    "data"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "t": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+    },
+    "source": {
+      "enum": [
+        "control",
+        "runner",
+        "harness",
+        "model",
+        "mcp"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "control"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "attempt-start",
+              "health",
+              "reset",
+              "today",
+              "runner-start",
+              "runner-exit",
+              "verify",
+              "label"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "control"
+          },
+          "kind": {
+            "const": "attempt-start"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "attemptId",
+              "task",
+              "env",
+              "sims",
+              "harness",
+              "image",
+              "model",
+              "prompt",
+              "doors",
+              "tools",
+              "run"
+            ],
+            "properties": {
+              "attemptId": {
+                "type": "string"
+              },
+              "task": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "env",
+                  "hash"
+                ]
+              },
+              "env": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "hash"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "hash": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "sims": {
+                "type": "object",
+                "required": [
+                  "commit",
+                  "dirty"
+                ],
+                "properties": {
+                  "commit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "dirty": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "harness": {
+                "type": "object",
+                "required": [
+                  "commit",
+                  "dirty"
+                ],
+                "properties": {
+                  "commit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "dirty": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "image": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "model": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "source",
+                  "entry"
+                ],
+                "properties": {
+                  "entry": {
+                    "type": "object",
+                    "required": [
+                      "type"
+                    ]
+                  }
+                }
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "doors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "run": {
+                "type": "object",
+                "required": [
+                  "defer",
+                  "maxToolRounds"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "control"
+          },
+          "kind": {
+            "const": "health"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "when",
+              "ok",
+              "services"
+            ],
+            "properties": {
+              "when": {
+                "enum": [
+                  "before",
+                  "after"
+                ]
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "services": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "control"
+          },
+          "kind": {
+            "const": "reset"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "ok"
+            ],
+            "properties": {
+              "ok": {
+                "type": "boolean"
+              },
+              "error": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "control"
+          },
+          "kind": {
+            "const": "today"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "today",
+              "source"
+            ],
+            "properties": {
+              "today": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "control"
+          },
+          "kind": {
+            "const": "runner-start"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "how",
+              "timeoutS",
+              "nextSeq",
+              "spec"
+            ],
+            "properties": {
+              "how": {
+                "enum": [
+                  "host"
+                ]
+              },
+              "timeoutS": {
+                "type": "number"
+              },
+              "nextSeq": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "spec": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "control"
+          },
+          "kind": {
+            "const": "runner-exit"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "exitCode",
+              "reason",
+              "durationMs",
+              "lastSeq",
+              "cutOff"
+            ],
+            "properties": {
+              "exitCode": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "lastSeq": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "cutOff": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "control"
+          },
+          "kind": {
+            "const": "verify"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "verdict"
+                ],
+                "properties": {
+                  "verdict": {
+                    "type": "object",
+                    "required": [
+                      "passed"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "error"
+                ],
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "control"
+          },
+          "kind": {
+            "const": "label"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "label",
+              "reasons"
+            ],
+            "properties": {
+              "label": {
+                "enum": [
+                  "PASS",
+                  "FAIL",
+                  "INFRA"
+                ]
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "runner"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "start",
+              "tools",
+              "approval",
+              "report",
+              "error"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "runner"
+          },
+          "kind": {
+            "const": "start"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "spec",
+              "attemptId",
+              "node",
+              "platform",
+              "arch"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "runner"
+          },
+          "kind": {
+            "const": "tools"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "hash",
+              "rendered",
+              "server"
+            ],
+            "properties": {
+              "hash": {
+                "type": "string"
+              },
+              "rendered": {
+                "type": "array"
+              },
+              "server": {
+                "type": "array"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "runner"
+          },
+          "kind": {
+            "const": "approval"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "call",
+              "decision",
+              "by"
+            ],
+            "properties": {
+              "call": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "arguments"
+                ]
+              },
+              "decision": {
+                "type": "boolean"
+              },
+              "by": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "runner"
+          },
+          "kind": {
+            "const": "report"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "attemptId",
+              "infraReasons",
+              "toolCalls",
+              "toolsHash",
+              "clock",
+              "startedAt",
+              "durationMs",
+              "bridge",
+              "modelReport"
+            ],
+            "properties": {
+              "infraReasons": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "toolCalls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "toolsHash": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "bridge": {
+                "type": "object",
+                "required": [
+                  "setup",
+                  "calls",
+                  "infra"
+                ]
+              },
+              "modelReport": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "runner"
+          },
+          "kind": {
+            "const": "error"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "stage",
+              "message"
+            ],
+            "properties": {
+              "stage": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "model"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "request"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "model"
+          },
+          "kind": {
+            "const": "request"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "round",
+              "kind",
+              "try",
+              "startedAt",
+              "ms",
+              "request",
+              "response",
+              "error"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "mcp"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "exchange"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "mcp"
+          },
+          "kind": {
+            "const": "exchange"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "seq",
+              "phase",
+              "method",
+              "startedAt",
+              "endedAt",
+              "ms",
+              "request",
+              "response",
+              "error"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "const": "harness"
+          },
+          "kind": {
+            "enum": [
+              "content",
+              "thinking"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "text",
+              "pieces",
+              "tStart",
+              "tEnd"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

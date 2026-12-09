@@ -10,8 +10,9 @@
 // receives is never changed.
 //
 // Wire log: every HTTP exchange (setup and tool calls) is also handed to an optional wire sink as one
-// line: request and response bodies (capped), session ids, times. foundry/runner/wire.ts writes them
-// to the attempt's wire.jsonl; `seq` joins a line to its Exchange in attempt.json.
+// line: request and response bodies (capped), session ids, times. The runner writes them into the
+// attempt's event log as `mcp` lines (foundry/runner/attempt.ts); `seq` joins a line to its Exchange in
+// the runner's report.
 //
 // Tool definitions: the report also keeps the tool definitions the model was given, as the harness renders
 // them (toSdkTool), with the server's own listing and a hash, so every attempt can later be turned
@@ -80,7 +81,7 @@ export interface BridgeOptions {
   readonly defer?: boolean
   readonly timeoutMs?: number
   readonly setupTimeoutMs?: number
-  // where each exchange's wire line goes (foundry/runner/wire.ts); no record when absent
+  // where each exchange's wire line goes (the event log); no record when absent
   readonly wire?: WireSink
   // bodies longer than this many UTF-8 bytes are cut in the wire line, never in what the model sees
   readonly wireBodyLimit?: number

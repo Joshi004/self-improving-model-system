@@ -1,16 +1,17 @@
 // The runner's input: runs/<attempt>/spec.json, written by Foundry control (src/foundry/attempt.py).
 //
 // It holds everything one attempt needs and no secret: the task's prompt and tools, the world's date,
-// the model entry control chose, and the MCP URL to reach. The runner never reads task.yaml or
+// the model entry control chose, the MCP URL to reach, and where the runner's lines start in the
+// attempt's event log (foundry/runner/events.ts). The runner never reads task.yaml or
 // config/runner.json itself; control resolved both. The model key arrives as BITDEER_API_KEY in the
 // environment until the model proxy (phase 2.6).
 
 import { readFileSync } from 'node:fs'
 import { parseEntry, type SelectedModel } from './models.ts'
 
-export const SPEC_VERSION = 1
+export const SPEC_VERSION = 2
 
-const FIELDS = ['v', 'attemptId', 'task', 'prompt', 'today', 'model', 'mcp', 'tools', 'run'] as const
+const FIELDS = ['v', 'attemptId', 'task', 'prompt', 'today', 'model', 'mcp', 'tools', 'run', 'log'] as const
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const SOURCES = new Set(['config', '--model'])
 
@@ -27,6 +28,8 @@ export interface Spec {
   // the task's allowlist (task.yaml `tools`)
   readonly tools: readonly string[]
   readonly run: { readonly defer: boolean; readonly maxToolRounds: number }
+  // the seq of the runner's first line in events.jsonl, next to spec.json; control wrote the ones before
+  readonly log: { readonly nextSeq: number }
 }
 
 export function readSpec(file: string | URL): Spec {
@@ -71,6 +74,11 @@ export function parseSpec(raw: unknown): Spec {
     throw new Error(`spec.run.maxToolRounds must be a whole number of at least 1, got ${JSON.stringify(run.maxToolRounds)}`)
   }
 
+  const log = fields(top.log, ['nextSeq'] as const, 'spec.log')
+  if (typeof log.nextSeq !== 'number' || !Number.isInteger(log.nextSeq) || log.nextSeq < 1) {
+    throw new Error(`spec.log.nextSeq must be a whole number of at least 1, got ${JSON.stringify(log.nextSeq)}`)
+  }
+
   return {
     v: SPEC_VERSION,
     attemptId: text(top.attemptId, 'spec.attemptId'),
@@ -80,7 +88,8 @@ export function parseSpec(raw: unknown): Spec {
     model: parseModel(top.model),
     mcp: { name: text(mcp.name, 'spec.mcp.name'), url },
     tools,
-    run: { defer: run.defer, maxToolRounds: run.maxToolRounds }
+    run: { defer: run.defer, maxToolRounds: run.maxToolRounds },
+    log: { nextSeq: log.nextSeq }
   }
 }
 

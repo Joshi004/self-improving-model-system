@@ -22,7 +22,7 @@ All host ports listen on 127.0.0.1 only and can be changed in `.env`.
 - **Inspect the MCP door by hand:** `npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL `http://localhost:8100/mcp`.
 - **Run an agent on it:** `uv run foundry run todo/001` from `SIMS/` (the runner's bridge is
   `foundry/runner/bridge.ts`; see `docs/00` §4). Each attempt ends `PASS`, `FAIL` or `INFRA` (exit 0 / 2 / 3) and
-  writes `runs/<attempt>/attempt.json`.
+  writes `runs/<attempt>/events.jsonl` (everything, in order) and `attempt.json` (a summary).
   `INFRA` means the env or runner failed (health before/after, a transport error, or a tool result the MCP server
   marked `_meta["sims/infra"]`); the reasons say which. Never use an `INFRA` attempt as data.
 - **Regenerate the UI's API types** after a backend change: `cd frontend && npm run gen:api`.

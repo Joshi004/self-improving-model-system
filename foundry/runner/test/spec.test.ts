@@ -11,7 +11,7 @@ const remoteEntry = {
   budget: { requests: 60, tokens: 1500000 }
 }
 const good = {
-  v: 1,
+  v: 2,
   attemptId: '2026-12-09T14-02-11Z_todo-001_a3f9c1',
   task: { id: 'todo/001', env: 'todo', hash: 'sha256:abc' },
   prompt: 'Mark every overdue task in my Home list as done.',
@@ -19,7 +19,8 @@ const good = {
   model: { name: 'glm-5.3-flash', source: 'config', entry: remoteEntry },
   mcp: { name: 'todo', url: 'http://localhost:8100/mcp' },
   tools: ['todo__list_tasks', 'todo__complete_task'],
-  run: { defer: true, maxToolRounds: 10 }
+  run: { defer: true, maxToolRounds: 10 },
+  log: { nextSeq: 5 }
 }
 const without = (key: string) => Object.fromEntries(Object.entries(good).filter(([k]) => k !== key))
 
@@ -27,6 +28,7 @@ test('a spec written by control parses, with its model resolved', () => {
   const spec = parseSpec(good)
   assert.equal(spec.task.id, 'todo/001')
   assert.equal(spec.run.maxToolRounds, 10)
+  assert.equal(spec.log.nextSeq, 5)
   assert.equal(spec.model.type, 'remote')
   assert.equal(spec.model.source, 'config')
   if (spec.model.type === 'remote') {
@@ -45,10 +47,11 @@ test('a missing or unknown field is refused, and named', () => {
   assert.throws(() => parseSpec(without('today')), /spec\.today: missing/)
   assert.throws(() => parseSpec({ ...good, token: 'x' }), /spec\.token: unknown field/)
   assert.throws(() => parseSpec({ ...good, run: { defer: true } }), /spec\.run\.maxToolRounds: missing/)
+  assert.throws(() => parseSpec(without('log')), /spec\.log: missing/)
 })
 
 test('another spec version is refused', () => {
-  assert.throws(() => parseSpec({ ...good, v: 2 }), /spec\.v: this runner reads version 1, got 2/)
+  assert.throws(() => parseSpec({ ...good, v: 1 }), /spec\.v: this runner reads version 2, got 1/)
 })
 
 test('bad values are refused', () => {
@@ -57,6 +60,8 @@ test('bad values are refused', () => {
   assert.throws(() => parseSpec({ ...good, mcp: { name: 'todo', url: 'not a url' } }), /spec\.mcp\.url/)
   assert.throws(() => parseSpec({ ...good, run: { defer: 'yes', maxToolRounds: 10 } }), /spec\.run\.defer/)
   assert.throws(() => parseSpec({ ...good, run: { defer: true, maxToolRounds: 0 } }), /spec\.run\.maxToolRounds/)
+  assert.throws(() => parseSpec({ ...good, log: { nextSeq: 0 } }), /spec\.log\.nextSeq/)
+  assert.throws(() => parseSpec({ ...good, log: { nextSeq: 2.5 } }), /spec\.log\.nextSeq/)
   assert.throws(() => parseSpec({ ...good, model: { ...good.model, source: 'MODEL override' } }), /spec\.model\.source/)
 })
 

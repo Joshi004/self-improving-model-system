@@ -2,9 +2,12 @@
 
     1. health, reset, the world's date               (control door and API; the token stays here)
     2. runs/<attempt>/spec.json                      (everything the runner needs, no secret)
-    3. the runner: node foundry/runner/run.ts <spec> (the model loop; writes runner-report.json)
+    3. the runner: node foundry/runner/run.ts <spec> (the model loop; appends its lines, report last)
     4. health, verify, label                         (src/foundry/label.py)
-    5. runs/<attempt>/attempt.json                   (the summary), and the exit code 0 / 2 / 3
+    5. runs/<attempt>/attempt.json                   (the summary, built from the log), exit 0 / 2 / 3
+
+Every step is a line in runs/<attempt>/events.jsonl (src/foundry/events.py): control writes the
+opening lines, the runner appends its own, and control writes the closing ones after it exits.
 
 The runner is started with an environment built from nothing: PATH, HOME, the temp folder, the
 harness's own QVAC_* settings and, for a remote model, the Bitdeer key (until the model proxy, 2.6).
@@ -27,13 +30,15 @@ from typing import Any, TypeVar
 from dotenv import dotenv_values
 
 from foundry.control import EnvDoors, Health
+from foundry.events import EVENTS_FILE, EventLog, read_events, runner_report, summary
 from foundry.label import EXIT_CODE, Labelled, label
 from foundry.models import ModelChoice
+from foundry.provenance import HARNESS_DIR, env_hash, git_pin
 from foundry.task import ROOT, Task
 
-SPEC_VERSION = 1
+SPEC_VERSION = 2
 RUNNER_ENTRY = "foundry/runner/run.ts"
-REPORT_FILE = "runner-report.json"
+TODAY_SOURCE = "GET /meta/today"
 DEFAULT_TIMEOUT_S = 1800.0
 # copied from control's environment into the runner's; nothing else is
 RUNNER_ENV_KEYS = ("PATH", "HOME", "TMPDIR", "LANG", "TERM")
@@ -79,7 +84,7 @@ def attempt_id(task: Task, at: datetime) -> str:
 
 
 def build_spec(
-    *, attempt: str, task: Task, choice: ModelChoice, today: str, mcp_url: str
+    *, attempt: str, task: Task, choice: ModelChoice, today: str, mcp_url: str, next_seq: int
 ) -> dict[str, Any]:
     """The runner's input (foundry/runner/spec.ts). No secret goes in here."""
     return {
@@ -92,6 +97,8 @@ def build_spec(
         "mcp": {"name": task.env, "url": mcp_url},
         "tools": list(task.tools),
         "run": {"defer": task.run.defer, "maxToolRounds": task.run.max_tool_rounds},
+        # the seq of the runner's first line in events.jsonl
+        "log": {"nextSeq": next_seq},
     }
 
 
@@ -159,11 +166,10 @@ def run_attempt(
 ) -> AttemptResult:
     # flushed, so control's lines and the runner's stay in order in a pipe or a log
     say = say or (lambda line: print(line, flush=True))
-    started = datetime.now(UTC)
-    clock_start = time.monotonic()
-    attempt = attempt_id(task, started)
+    attempt = attempt_id(task, datetime.now(UTC))
     folder = out_root / attempt
     folder.mkdir(parents=True)
+    log = EventLog(folder / EVENTS_FILE)
     errors: list[str] = []
 
     def step(name: str, run: Callable[[], T]) -> T | None:
@@ -175,71 +181,106 @@ def run_attempt(
             return None
 
     say(f"\n=== {task.id} ({_shown(choice)}) ===\nid: {attempt}\nuser: {task.prompt}\n")
+    log.append("control", "attempt-start", _header(attempt, task, choice))
 
     post_health: Health | None = None
     verdict: dict[str, Any] | None = None
     today: str | None = None
     report: dict[str, Any] | None = None
-    runner: RunnerExit | None = None
 
     pre_health = doors.health()
-    if pre_health.ok and step("reset", lambda: doors.reset() or True):
-        today = step("world today", doors.world_today)
-        if today:
-            spec_file = folder / "spec.json"
-            spec = build_spec(
-                attempt=attempt, task=task, choice=choice, today=today, mcp_url=doors.mcp_url
+    log.append("control", "health", {"when": "before", **pre_health.as_json()})
+    if pre_health.ok:
+        reset = step("reset", lambda: doors.reset() or True)
+        log.append(
+            "control", "reset", {"ok": True} if reset else {"ok": False, "error": errors[-1]}
+        )
+        if reset:
+            today = step("world today", doors.world_today)
+            log.append(
+                "control",
+                "today",
+                {"today": today, "source": TODAY_SOURCE} | ({} if today else {"error": errors[-1]}),
             )
-            spec_file.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
-            runner = start_runner(spec_file, runner_env(choice, environ=environ), timeout)
-            if runner.reason:
-                errors.append(runner.reason)
-            report = _read_report(folder)
-            if report is None:
-                errors.append(f"runner wrote no report (exit code {runner.exit_code})")
-            elif runner.exit_code not in (0, None):
-                errors.append(f"runner exited with code {runner.exit_code}")
+    if today:
+        spec_file = folder / "spec.json"
+        # the runner's first line comes right after runner-start
+        next_seq = log.next_seq + 1
+        spec = build_spec(
+            attempt=attempt,
+            task=task,
+            choice=choice,
+            today=today,
+            mcp_url=doors.mcp_url,
+            next_seq=next_seq,
+        )
+        spec_file.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
+        log.append(
+            "control",
+            "runner-start",
+            {"how": "host", "timeoutS": timeout, "nextSeq": next_seq, "spec": spec_file.name},
+        )
+        runner = start_runner(spec_file, runner_env(choice, environ=environ), timeout)
+        tail = log.resume()
+        log.append(
+            "control",
+            "runner-exit",
+            {
+                "exitCode": runner.exit_code,
+                "reason": runner.reason,
+                "durationMs": runner.duration_ms,
+                "lastSeq": tail.last_seq,
+                "cutOff": tail.cut_off,
+            },
+        )
+        if runner.reason:
+            errors.append(runner.reason)
+        report = runner_report(read_events(log.path))
+        if report is None:
+            errors.append(f"runner wrote no report (exit code {runner.exit_code})")
+        elif runner.exit_code not in (0, None):
+            errors.append(f"runner exited with code {runner.exit_code}")
 
-            post_health = doors.health()
-            # still judged when something went wrong, for debugging; the label says INFRA
-            verdict = step("verify", lambda: doors.verify(task.id))
+        post_health = doors.health()
+        log.append("control", "health", {"when": "after", **post_health.as_json()})
+        # still judged when something went wrong, for debugging; the label says INFRA
+        verdict = step("verify", lambda: doors.verify(task.id))
+        log.append("control", "verify", {"verdict": verdict} if verdict else {"error": errors[-1]})
 
-    runner_reasons = [str(r) for r in (report or {}).get("infraReasons", [])]
     labelled = label(
         pre_health=pre_health,
         post_health=post_health,
         errors=errors,
-        runner_reasons=runner_reasons,
+        runner_reasons=[str(r) for r in (report or {}).get("infraReasons", [])],
         verdict=verdict,
         today=today,
     )
+    log.append("control", "label", {"label": labelled.label, "reasons": labelled.reasons})
 
-    summary = _attempt_json(
-        attempt=attempt,
-        task=task,
-        choice=choice,
-        today=today,
-        started=started,
-        duration_ms=int((time.monotonic() - clock_start) * 1000),
-        labelled=labelled,
-        verdict=verdict,
-        health=(pre_health, post_health),
-        runner=runner,
-        report=report,
+    attempt_json = summary(read_events(log.path))
+    (folder / "attempt.json").write_text(
+        json.dumps(attempt_json, indent=2) + "\n", encoding="utf-8"
     )
-    (folder / "attempt.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    _print_summary(say, summary, folder)
+    _print_summary(say, attempt_json, folder)
     return AttemptResult(attempt, folder, labelled)
 
 
-def _read_report(folder: Path) -> dict[str, Any] | None:
-    try:
-        report = json.loads((folder / REPORT_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(report, dict) or not isinstance(report.get("infraReasons"), list):
-        return None
-    return report
+def _header(attempt: str, task: Task, choice: ModelChoice) -> dict[str, Any]:
+    """The log's first line: what ran, from which code, on what (foundry/schema/events.v1)."""
+    return {
+        "attemptId": attempt,
+        "task": {"id": task.id, "env": task.env, "hash": task.hash},
+        "env": {"name": task.env, "hash": env_hash(task.env)},
+        "sims": git_pin(ROOT),
+        "harness": git_pin(HARNESS_DIR),
+        # the runner image's tag, from 2.5; null while the runner runs on the host
+        "image": None,
+        "model": choice.as_spec(),
+        "prompt": task.prompt,
+        "doors": list(task.doors),
+        "tools": list(task.tools),
+        "run": {"defer": task.run.defer, "maxToolRounds": task.run.max_tool_rounds},
+    }
 
 
 def _shown(choice: ModelChoice) -> str:
@@ -250,84 +291,6 @@ def _shown(choice: ModelChoice) -> str:
         else str(entry.get("id"))
     )
     return who + (", from config/runner.json" if choice.source == "config" else ", --model")
-
-
-def _attempt_json(
-    *,
-    attempt: str,
-    task: Task,
-    choice: ModelChoice,
-    today: str | None,
-    started: datetime,
-    duration_ms: int,
-    labelled: Labelled,
-    verdict: dict[str, Any] | None,
-    health: tuple[Health, Health | None],
-    runner: RunnerExit | None,
-    report: dict[str, Any] | None,
-) -> dict[str, Any]:
-    entry = choice.entry
-    r = report or {}
-    clock = r.get("clock")
-    return {
-        "attemptId": attempt,
-        "task": task.id,
-        # sha256 over task.yaml and verifier.py (src/foundry/task.py)
-        "taskHash": task.hash,
-        # the harness catalogue model the run was shaped for
-        "model": entry.get("student") if choice.remote else entry.get("id"),
-        # which entry of config/runner.json ran, and whether --model chose it
-        "modelChoice": {"name": choice.name, "type": entry.get("type"), "source": choice.source},
-        # the remote model that answered, at the window it simulated; null when it ran locally
-        "remote": (
-            {"name": choice.name, "remoteId": entry.get("id"), "ctxSize": entry.get("ctxSize")}
-            if choice.remote
-            else None
-        ),
-        "prompt": task.prompt,
-        # the date the user turn was stamped with: the env's today, never the machine's clock
-        "clock": (
-            {
-                "today": today,
-                "stampedAt": clock.get("stampedAt") if isinstance(clock, dict) else None,
-                "source": "GET /meta/today",
-            }
-            if today
-            else None
-        ),
-        "defer": task.run.defer,
-        "maxToolRounds": task.run.max_tool_rounds,
-        # which tool definitions the model saw: the full list is in bridge.tools
-        "toolsHash": r.get("toolsHash"),
-        "harness": r.get("harness"),
-        "startedAt": started.isoformat().replace("+00:00", "Z"),
-        "durationMs": duration_ms,
-        "label": labelled.label,
-        "reasons": labelled.reasons,
-        "verdict": verdict,
-        "health": {
-            "before": health[0].as_json(),
-            "after": health[1].as_json() if health[1] else None,
-        },
-        "toolCalls": r.get("toolCalls", 0),
-        # the runner's input, and what it reported (infra reasons, bridge and model reports)
-        "spec": "spec.json" if runner else None,
-        "runner": (
-            {
-                "exitCode": runner.exit_code,
-                "durationMs": runner.duration_ms,
-                "report": REPORT_FILE if report else None,
-            }
-            if runner
-            else None
-        ),
-        # one line per HTTP exchange; an exchange's `seq` in bridge.setup / bridge.calls finds its line
-        "wire": r.get("wire"),
-        "bridge": r.get("bridge"),
-        # one line per model request, in order
-        "modelLog": r.get("modelLog"),
-        "modelReport": r.get("modelReport"),
-    }
 
 
 def _print_summary(say: Callable[[str], None], summary: dict[str, Any], folder: Path) -> None:
@@ -343,18 +306,18 @@ def _print_summary(say: Callable[[str], None], summary: dict[str, Any], folder: 
     say(f"\nattempt: {summary['label']}")
     for reason in summary["reasons"]:
         say(f"  ! {reason}")
-    outcomes = [c.get("outcome") for c in (summary["bridge"] or {}).get("calls", [])]
+    outcomes = summary["toolOutcomes"]
     say(
-        f"{summary['toolCalls']} tool calls ({outcomes.count('tool_error')} tool errors, "
-        f"{outcomes.count('infra')} infra), {summary['durationMs'] / 1000:.1f} s"
+        f"{summary['toolCalls']} tool calls ({outcomes['tool_error']} tool errors, "
+        f"{outcomes['infra']} infra), {(summary['durationMs'] or 0) / 1000:.1f} s"
     )
-    model = summary["modelReport"]
+    model = summary["modelUsage"]
     if model:
-        usage = model.get("usage", {})
+        usage = model.get("usage") or {}
         say(
             f"{model.get('requests')} model requests: {usage.get('prompt')} prompt + "
             f"{usage.get('completion')} output tokens ({usage.get('reasoning')} thinking)"
         )
         if model.get("budgetHit"):
             say(f"  ! {model['budgetHit']}")
-    say(f"written: {folder}/")
+    say(f"written: {folder}/ ({summary['lines']} log lines)")

@@ -86,7 +86,8 @@ stronger model. Order is now 0 → 1 → 1.5 → 2 → 3.
     and per remote model the provider id, the student it stands in for, the simulated window (`ctxSize`), how to turn
     thinking off, a per-attempt budget (requests, tokens). `MODEL=<name>` overrides it for one run. See
     `config/README.md`.
-  - `model.jsonl` per attempt (every request and answer, usage, timing) and a model report in `attempt.json`;
+  - a per-attempt record of every model request and answer, usage and timing (since Phase 2.3, the event log's
+    `model` lines) and a model report;
     `label()` counts model infra reasons (remote side).
   - Experiment 02 runs whichever model `config/runner.json` names.
 - **Built (harness, branch `sims-research` on tetherto/qvac-harness, pushed and merged with main on 2026-12-09;

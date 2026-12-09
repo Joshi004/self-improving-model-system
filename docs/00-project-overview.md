@@ -69,8 +69,8 @@ a checker we trust. Training has not started.
  │   reset/verify│                   (token; the agent can't reach it)  │   │
  │               └──────────────────────────────────────────────────────┘   │
  │                                                                          │
- │   runs/<attempt>/  attempt.json · spec.json · runner-report.json ·       │
- │                    model.jsonl · wire.jsonl                              │
+ │   runs/<attempt>/  events.jsonl (everything, in order) · spec.json ·     │
+ │                    attempt.json (a summary built from the log)           │
  └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -115,11 +115,12 @@ with the control token); steps 5–6 are the runner, which never sees the token.
    - if a remote model is used, each model round goes to Bitdeer while the harness still runs the loop;
    - if the conversation fills the student's window, the harness asks the model for a summary and continues with it;
    - after `max_tool_rounds` tool rounds (task.yaml; 10 for todo/001) the model gets one last turn with no tools.
-   The runner then writes `runner-report.json` (anything that went wrong on our side) and exits.
+   Everything the runner sees goes into the attempt's event log as it happens (§10); its last line is its report
+   (anything that went wrong on our side). Then it exits.
 7. **Health check again**, then **verify.** The control door loads `tasks/<task>/verifier.py` and runs it against
    the real database.
 8. **Label and save.** Control decides PASS / FAIL / INFRA from the health checks, the runner's report and the
-   verdict, writes `attempt.json`, and exits 0 / 2 / 3 (1 when no attempt could start: unknown task or model, the
+   verdict, writes the log's closing lines and `attempt.json`, and exits 0 / 2 / 3 (1 when no attempt could start: unknown task or model, the
    wrong `node`). A runner that hangs is stopped after `--timeout` seconds (default 1800) and the attempt is INFRA.
 
 ---
@@ -201,8 +202,8 @@ GLM-5.3 runs at a 16K window it summarised twice per run, and the summaries kept
 failed on the harness's 10-tool-round limit. It was deleted on 2026-12-09 with everything it added; what it showed
 is in `notes/notes04.md` §8.
 
-How summaries show up: the harness sends no event for this kind of summary, so in a run they are visible only in
-`model.jsonl` (the summary requests).
+How summaries show up: the harness sends no event for this kind of summary, so in a run they are visible only as
+the event log's `model` lines whose `data.kind` is `summary` (the summary requests).
 
 ---
 
@@ -236,13 +237,25 @@ calling, so it is not used for tasks yet.
 
 | File | Contents |
 |---|---|
-| `attempt.json` | Summary, written by control: task and task hash, model, window, date used, label and reasons, the verifier's full result, health before and after, the tool definitions and their hash, the harness version, token use. |
-| `spec.json` | What control handed the runner: prompt, date, model entry, MCP URL, tools, run settings. No secrets. |
-| `runner-report.json` | What the runner reported back: its infra reasons, the bridge's and the model's reports, the tool definitions' hash. |
-| `model.jsonl` | Every request sent to the model and every answer, including thinking and token counts. |
-| `wire.jsonl` | Every HTTP call between the bridge and the app's MCP server. |
+| `events.jsonl` | **The event log**: everything that happened in the attempt, one JSON object per line, in order. The single raw record: everything else is built from it. |
+| `spec.json` | What control handed the runner: prompt, date, model entry, MCP URL, tools, run settings, and the `seq` its log lines start at. No secrets. |
+| `attempt.json` | A short summary, built from the log by control (`src/foundry/events.py`, `summary`): task and hashes, model, date, label and reasons, the verdict, health, tool and token counts. |
 
-This is the raw material that Phase 2 turns into a proper trajectory format.
+Every line of the log is `{v, seq, t, source, kind, data}`: `seq` is one counter across the whole attempt, `source`
+says who saw it, and `data` holds that source's own record.
+
+| Source | What it records |
+|---|---|
+| `control` | `attempt-start` (task and hash, env and hash, SIMS and harness commits, model, prompt, doors, tools), `health`, `reset`, `today`, `runner-start`, `runner-exit`, `verify` (the full verdict), `label` |
+| `runner` | `start` (node, platform), `tools` (the definitions the model was offered, and their hash), `approval` (each tool call it allowed), `error`, and `report` last |
+| `harness` | every event the harness emits: `inference-call` (each round's request as the harness built it, system prompt included), tool calls and results, metrics, errors; a round's text and thinking pieces joined into one line each |
+| `model` | each request to a remote model and its answer, exactly as sent and received |
+| `mcp` | each HTTP exchange with the app's MCP server |
+
+Control writes the opening lines, the runner appends its own, and control writes the closing lines after the
+runner exits. A log is never rewritten: changes only add fields or kinds, and a change that breaks readers raises
+`v`. The line format is `foundry/schema/events.v1.schema.json`; `uv run python -m foundry.events runs/<attempt>`
+checks one log against it.
 
 ---
 
@@ -333,5 +346,5 @@ uv run pytest tests -q                        # task format, Foundry control
 node --test foundry/runner/test/*.test.ts     # the runner
 ```
 
-Then open the newest folder in `runs/`: `attempt.json` first, then `model.jsonl` to read what the model was sent and
-what it answered.
+Then open the newest folder in `runs/`: `attempt.json` first, then `events.jsonl` for everything that happened, in
+order (a terminal reader, `uv run foundry show`, comes in Phase 2.7).

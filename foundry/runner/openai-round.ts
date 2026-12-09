@@ -9,8 +9,8 @@
 // cacheTokens = prompt + output − thinking, the size the next request carries before the new
 // tool result. Never estimated from characters (harness rule).
 //
-// Every request is logged as one line (model.jsonl), and every failure to get an answer is an
-// infra reason: the attempt then says nothing about the model.
+// Every request is logged as one line (a `model` line of the attempt's event log), and every failure
+// to get an answer is an infra reason: the attempt then says nothing about the model.
 
 import { renderedTools } from '../../vendor/qvac-harness/index.ts'
 import type { ModelRoundIo, ModelRoundPort, ModelRoundRequest, ModelRoundResult } from '../../vendor/qvac-harness/index.ts'
