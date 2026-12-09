@@ -3,7 +3,6 @@ import { test } from 'node:test'
 import { Harness } from '../../../vendor/qvac-harness/index.ts'
 import type { ModelRoundIo, ModelRoundRequest, ToolDefinition } from '../../../vendor/qvac-harness/index.ts'
 import { frozenClock } from '../clock.ts'
-import { label } from '../infra.ts'
 import type { RemoteModel } from '../models.ts'
 import { bitdeerEndpoint, openaiRound, type ModelLine } from '../openai-round.ts'
 import { answer, startFakeOpenai, type Answer } from './fake-openai.ts'
@@ -169,16 +168,13 @@ test('a 503 is retried and the restarted round replaces what the failed send str
   })
 })
 
-test('a failure that outlasts the retries is an infra reason, and the attempt is INFRA', async () => {
+test('a failure that outlasts the retries is an infra reason (control then labels the attempt INFRA)', async () => {
   await withFake([{ status: 500 }, { drop: true }, { status: 502 }], async ({ round, lines }) => {
     await assert.rejects(round.port(request(), io()))
     assert.equal(lines.length, 3)
     const report = round.report()
     assert.equal(report.infra.ok, false)
     assert.match(report.infra.reasons[0], /round 0.*HTTP 502/)
-    const ok = { ok: true, services: {} }
-    const verdict = { task: 't', passed: true, reasons: [], warnings: [], details: {} }
-    assert.equal(label({ preHealth: ok, postHealth: ok, model: report, errors: [], verdict }).label, 'INFRA')
   })
 })
 

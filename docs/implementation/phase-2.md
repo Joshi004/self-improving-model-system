@@ -35,7 +35,7 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 |---|---|---|
 | 2.0 | Layout: `runner-ts` becomes Foundry; setup script; CLAUDE.md links | ✅ |
 | 2.1 | Task format: `task.yaml`, loader, tool allowlist | 🔄 |
-| 2.2 | Split control and runner; `uv run foundry run <task>` | ⬜ |
+| 2.2 | Split control and runner; `uv run foundry run <task>` | 🔄 |
 | 2.3 | The event log: one `events.jsonl` per attempt | ⬜ |
 | 2.4 | Runner guards: tool allowlist, local-model INFRA, harness version check | ⬜ |
 | 2.5 | The runner in a container, on its own network | ⬜ |
@@ -183,7 +183,7 @@ carries its own prompt until 2.2 deletes it.
 
 ---
 
-## 2.2 Split control and runner; `foundry run` ⬜
+## 2.2 Split control and runner; `foundry run` 🔄
 
 **Goal:** one command runs any task. Control does everything that needs the token; the runner only runs the model.
 
@@ -212,7 +212,22 @@ carries its own prompt until 2.2 deletes it.
 - a test that the runner's environment and `spec.json` carry no control token;
 - stopping the app stack before a run gives INFRA, not FAIL.
 
-**Result:** —
+**Result:** draft, for you to close. Built: control in `src/foundry/` (`control.py`: the env's doors over httpx,
+ports and token from `envs/<env>/.env`; `models.py`: picks the `config/runner.json` entry; `label.py`: the label
+rules from `infra.ts`; `attempt.py`: one attempt; `cli.py`: `foundry run <task> [--model] [--timeout]`). The
+runner's entry is `foundry/runner/run.ts`, reading `spec.json` through `spec.ts`; it writes `runner-report.json`
+(its infra reasons, the bridge and model reports, `toolsHash`) and exits 0, and control labels. Deleted:
+`experiments/02-todo-mcp.ts`, `foundry/runner/control.ts`, `infra.ts` (tests moved to `tests/test_label.py`),
+`dotenv.ts`. Docs: `docs/00` §2–5, §10, §12, §13, `config/README.md`, `envs/todo/README.md`. Check: PASS on
+`glm-5.3-flash` (`2026-12-09T11-38-14Z_todo-001_3b465d`), `toolsHash` `sha256:4b9100c3…` equal to experiment 02's
+last run; `tests/test_foundry_run.py` shows the runner's environment and `spec.json` carry no token (and the token
+is in no file of the real attempt); with the stack stopped: INFRA, exit 3, runner not started. 103 Python tests,
+51 runner tests. Changes from the plan: control resolves the model entry and puts it in `spec.json`, so the runner
+never reads `config/`; the runner's environment is built from nothing (`PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`,
+`QVAC_*`, and the Bitdeer key for a remote model); a `--timeout` (default 1800 s) stops a hung runner (INFRA);
+control refuses to start (exit 1) when `node` is not the `.nvmrc` version; the bridge expects as many tools as the
+task lists (comparing names stays in 2.4); `task.yaml`'s `max_tool_rounds` now reaches the harness
+(`maxToolRounds`).
 
 ---
 
@@ -411,3 +426,4 @@ controls. Questions:
 | 2026-12-09 | Created from the Phase 2 discussion: Foundry (control + runner), the event log, the runner container and networks, model proxy, terminal reader |
 | 2026-12-09 | 2.0 closed. Folder names `foundry/runner/` and `src/foundry/` confirmed. The runner keeps relative imports of the harness instead of the `@qvac/harness` link docs/03 once listed (notes02 option 2 instead of option 1). The CLI uses argparse |
 | 2026-12-09 | 2.1 decisions: the `task.yaml` loader is Python only (the runner reads `spec.json` from 2.2, so it needs no YAML parser); no `version` field; the task hash covers `task.yaml` and `verifier.py` only (not `task.md`, `gates.json`) |
+| 2026-12-09 | 2.2 built (draft): control resolves the model entry into `spec.json`; the runner reports back in `runner-report.json`; the runner's environment is built from nothing; `--timeout` added; experiment 02, `control.ts`, `infra.ts`, `dotenv.ts` deleted |

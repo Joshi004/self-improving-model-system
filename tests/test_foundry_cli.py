@@ -15,10 +15,24 @@ def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
     assert "run" in out and "show" in out
 
 
-@pytest.mark.parametrize("argv", [["run", "todo/001"], ["show", "latest"]])
-def test_unbuilt_commands_fail_clearly(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(argv) != 0
+def test_show_is_not_built_yet(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["show", "latest"]) != 0
     assert "not built yet" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("argv", "says"),
+    [
+        (["run", "todo/999"], "tasks/todo/999/task.yaml: not found"),
+        (["run", "todo/001", "--model", "nope"], "unknown model 'nope'"),
+    ],
+)
+def test_run_refuses_an_unknown_task_or_model(
+    argv: list[str], says: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # exit 1: no attempt was started, nothing was touched
+    assert main(argv) == 1
+    assert says in capsys.readouterr().err
 
 
 def test_a_command_is_required() -> None:

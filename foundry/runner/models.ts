@@ -43,7 +43,8 @@ export interface RunnerConfig {
   readonly models: Readonly<Record<string, ModelEntry>>
 }
 
-export type SelectedModel = { readonly name: string; readonly source: 'config' | 'MODEL override' } & (
+// source: who chose it; Foundry control writes 'config' or '--model' into spec.json
+export type SelectedModel = { readonly name: string; readonly source: 'config' | 'MODEL override' | '--model' } & (
   | { readonly type: 'local'; readonly local: { readonly id: string } }
   | { readonly type: 'remote'; readonly remote: RemoteModel }
 )
@@ -85,7 +86,8 @@ export function selectedModel(config: RunnerConfig, override?: string): Selected
   return { name, source, type: 'remote', remote: { name, ...remote } }
 }
 
-function parseEntry(raw: unknown, at: string, defaultBudget: Budget | undefined): ModelEntry {
+// One entry of models; a remote one without its own budget takes defaultBudget.
+export function parseEntry(raw: unknown, at: string, defaultBudget: Budget | undefined): ModelEntry {
   const entry = object(raw, at)
   if (entry.type === 'local') {
     return { type: 'local', id: text(entry.id, `${at}.id`) }

@@ -12,8 +12,11 @@ Set `"model"` to one of the names under `"models"`:
 "model": "glm-5.3"    // GLM-5.3 on Bitdeer, paid per token
 ```
 
-For one run only, without editing the file: `MODEL=glm-5.3 node experiments/02-todo-mcp.ts`.
-Each `attempt.json` records which entry ran (`modelChoice`) and whether `MODEL` chose it.
+For one run only, without editing the file: `uv run foundry run todo/001 --model glm-5.3`.
+Each `attempt.json` records which entry ran (`modelChoice`) and whether `--model` chose it.
+
+Foundry control reads this file and puts the chosen entry, with the top-level budget filled in, into the
+attempt's `spec.json`; the runner checks its fields (`foundry/runner/models.ts`) and never reads this file itself.
 
 ## Fields
 

@@ -30,9 +30,8 @@ a checker we trust. Training has not started.
 | **Verifier** | The task's checker (`verifier.py`). It reads the database after the run and says PASS or FAIL. It never looks at what the model *said*. |
 | **Gates** | Tests for the verifier itself (`gates.json`). They prove the verifier fails on the start state, passes on correct end states, and fails on near misses. |
 | **Harness** | qvac-harness (`vendor/qvac-harness`). It runs the agent loop: sends the conversation to the model, runs the tools the model picks, sends the results back, and repeats. |
-| **Foundry** | The application that runs attempts and records them. Two parts: **control** (Python, `src/foundry/`, `uv run foundry`), which holds the secrets, resets and verifies; and the **runner**. Being built in Phase 2 (`docs/implementation/phase-2.md`). |
-| **Runner** | Foundry's TypeScript half (`foundry/runner/`): sets the harness up, connects it to the environment and the model, and records everything. |
-| **Experiment** | A runnable script that does one full attempt (`experiments/02-todo-mcp.ts`). Today it is the runner's entry point. |
+| **Foundry** | The application that runs attempts and records them (`uv run foundry run <task>`). Two parts: **control** (Python, `src/foundry/`), which holds the control token, checks and resets the app, verifies and labels; and the **runner**. Being built in Phase 2 (`docs/implementation/phase-2.md`). |
+| **Runner** | Foundry's TypeScript half (`foundry/runner/run.ts`): reads a `spec.json` from control, sets the harness up, connects it to the environment's MCP door and the model, and records the run. It never holds the control token. |
 | **Attempt** | One run of one task by one model, from reset to verdict. It produces one folder in `runs/`. |
 | **Trajectory** | The full record of an attempt: every model request and answer, every tool call and result, the verdict. This is the future training data. |
 | **Teacher / student** | Teacher: the strong remote model that does the tasks (GLM-5.3 on Bitdeer). Student: the small model we want to train (Qwen3.5-2B). |
@@ -48,9 +47,12 @@ a checker we trust. Training has not started.
                      Your Mac
  ┌──────────────────────────────────────────────────────────────────────────┐
  │                                                                          │
- │   experiments/02-todo-mcp.ts   (one attempt, start to finish)            │
+ │   uv run foundry run todo/001     Foundry control (src/foundry/)         │
+ │        │   holds the control token; health, reset, date, verify, label   │
  │        │                                                                 │
- │        ├── foundry/runner/ ── qvac-harness (the agent loop)              │
+ │        ├── spec.json ──► foundry/runner/run.ts  (no token)               │
+ │        │                     │                                           │
+ │        │                 qvac-harness (the agent loop)                   │
  │        │                     │                    │                      │
  │        │                     │ model rounds       │ tool calls           │
  │        │                     ▼                    ▼                      │
@@ -67,7 +69,8 @@ a checker we trust. Training has not started.
  │   reset/verify│                   (token; the agent can't reach it)  │   │
  │               └──────────────────────────────────────────────────────┘   │
  │                                                                          │
- │   runs/<time>_<task>/   attempt.json · model.jsonl · wire.jsonl          │
+ │   runs/<attempt>/  attempt.json · spec.json · runner-report.json ·       │
+ │                    model.jsonl · wire.jsonl                              │
  └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -92,28 +95,36 @@ is the bridge.
 
 ## 4. One attempt, step by step
 
-This is what `experiments/02-todo-mcp.ts` does when you run it:
+This is what `uv run foundry run todo/001` does. Steps 1–4 and 7–8 are Foundry control (Python, on your Mac,
+with the control token); steps 5–6 are the runner, which never sees the token.
 
-1. **Pick the model.** The task (todo/001) and its prompt are written into the script for now. `MODEL` (default:
-   the `"model"` in `config/runner.json`) chooses the model.
-2. **Health check.** Asks the control door whether the environment is up. If not, the attempt is labelled INFRA.
+1. **Load the task and pick the model.** Control reads `tasks/todo/001/task.yaml` (prompt, tools, run settings)
+   and the model entry: `--model glm-5.3`, or the `"model"` in `config/runner.json`.
+2. **Health check.** Asks the control door whether the environment is up. If not, the attempt is labelled INFRA and
+   nothing else runs.
 3. **Reset.** The control door wipes the database, loads `envs/todo/db/seed.sql`, and saves a copy of the seeded
    state. The verifier later compares against that copy.
-4. **Read the world's date.** The app's "today" is fixed at 2026-12-03 (`SIMS_TODAY`). The runner reads it and
-   freezes the harness clock at that date. The model sees "Thursday 2026-12-03" whatever day you actually run it.
-5. **Connect the tools.** The bridge lists the MCP server's tools (5 expected) and gives them to the harness.
+4. **Read the world's date and write the spec.** The app's "today" is fixed at 2026-12-03 (`SIMS_TODAY`). Control
+   reads it (`GET /meta/today`) and writes `runs/<attempt>/spec.json`: the task's prompt, tools and hash, the date,
+   the model entry, the MCP URL. No secret goes in it.
+5. **Start the runner** (`node foundry/runner/run.ts runs/<attempt>/spec.json`), with an environment that holds
+   only `PATH`, `HOME`, the harness's own `QVAC_*` settings and, for a remote model, the Bitdeer key. It freezes the
+   harness clock at the spec's date (the model sees "Thursday 2026-12-03" whatever day you run it), and the bridge
+   lists the MCP server's tools (as many as the task lists).
 6. **Run.** The harness sends the prompt to the model, runs the tools it calls, and loops. On the way:
    - if a remote model is used, each model round goes to Bitdeer while the harness still runs the loop;
    - if the conversation fills the student's window, the harness asks the model for a summary and continues with it;
-   - after 10 tool rounds (the harness default) the model gets one last turn with no tools and must answer.
+   - after `max_tool_rounds` tool rounds (task.yaml; 10 for todo/001) the model gets one last turn with no tools.
+   The runner then writes `runner-report.json` (anything that went wrong on our side) and exits.
 7. **Health check again**, then **verify.** The control door loads `tasks/<task>/verifier.py` and runs it against
    the real database.
-8. **Label and save.** PASS / FAIL / INFRA, with reasons, written to `runs/<time>_<task>/`. The exit code is
-   0 / 2 / 3.
+8. **Label and save.** Control decides PASS / FAIL / INFRA from the health checks, the runner's report and the
+   verdict, writes `attempt.json`, and exits 0 / 2 / 3 (1 when no attempt could start: unknown task or model, the
+   wrong `node`). A runner that hangs is stopped after `--timeout` seconds (default 1800) and the attempt is INFRA.
 
 ---
 
-## 5. Experiment vs task: how they relate
+## 5. Task and Foundry: how they relate
 
 - A **task** is data: *what* to do and *how to judge it*. A task folder holds:
   - `task.yaml`: the task as data: the prompt, the doors and tools the model may use, the run settings. Read by
@@ -121,14 +132,13 @@ This is what `experiments/02-todo-mcp.ts` does when you run it:
   - `task.md`: for people. The prompt, the intent, the traps, the answer key.
   - `verifier.py`: the expected end state.
   - `gates.json`: tests that prove the verifier is right.
-- An **experiment** is code: *how* to run an attempt. Experiment 02 runs todo/001 with any model
-  (`MODEL=glm-5.3`).
-- They connect in two places only: the experiment carries the task's prompt (for now a line in the script), and at
-  the end asks the control door to run the task's `verifier.py`.
+- **Foundry** is code: *how* to run an attempt. One command runs any task with any model:
+  `uv run foundry run todo/001 --model glm-5.3`. A new task needs no code change.
+- They connect in two places: control reads `task.yaml` and hands its prompt, tools and run settings to the runner
+  through `spec.json`; and at the end control asks the env's control door to run the task's `verifier.py`.
 
-`experiments/01-hello-harness.ts` was the very first test (a local model calling one tool inside the harness). In
-Phase 2 the experiment script turns into a proper runner command that can run any task, and the task folder gains
-a `task.yaml` holding the prompt.
+`experiments/01-hello-harness.ts` was the very first test (a local model calling one tool inside the harness). It
+is kept as a record; attempts are run with `foundry run`.
 
 ---
 
@@ -198,7 +208,7 @@ How summaries show up: the harness sends no event for this kind of summary, so i
 
 ## 9. Models
 
-All set in `config/runner.json` (explained in `config/README.md`). Pick one per run with `MODEL=<name>`.
+All set in `config/runner.json` (explained in `config/README.md`). Pick one per run with `uv run foundry run <task> --model <name>`.
 
 | Name | What it is |
 |---|---|
@@ -221,11 +231,14 @@ calling, so it is not used for tasks yet.
 
 ## 10. What gets recorded for every attempt
 
-`runs/<time>_<task>/`:
+`runs/<attempt>/`, where the attempt id is `<UTC time>_<env>-<id>_<6 random hex>`, e.g.
+`2026-12-09T11-38-14Z_todo-001_3b465d`:
 
 | File | Contents |
 |---|---|
-| `attempt.json` | Summary: task, model, window, date used, label and reasons, the verifier's full result, health before and after, the tool definitions and their hash, the harness version, token use. |
+| `attempt.json` | Summary, written by control: task and task hash, model, window, date used, label and reasons, the verifier's full result, health before and after, the tool definitions and their hash, the harness version, token use. |
+| `spec.json` | What control handed the runner: prompt, date, model entry, MCP URL, tools, run settings. No secrets. |
+| `runner-report.json` | What the runner reported back: its infra reasons, the bridge's and the model's reports, the tool definitions' hash. |
 | `model.jsonl` | Every request sent to the model and every answer, including thinking and token counts. |
 | `wire.jsonl` | Every HTTP call between the bridge and the app's MCP server. |
 
@@ -286,12 +299,12 @@ or run alongside this one is still open.
 | `tasks/todo/001` | The task. |
 | `src/sims/verify/` | Shared verifier code (`world.check`). |
 | `src/sims/check.py`, `src/sims/models/` | Model connection checks (`uv run python -m sims.check`). |
-| `foundry/runner/` | Foundry's runner: bridge, Bitdeer connector, clock, labels, logs. Tests in `foundry/runner/test/`. It imports the harness by relative path. |
-| `src/foundry/` | Foundry control (`uv run foundry`). Commands are placeholders until Phase 2 builds them. |
+| `foundry/runner/` | Foundry's runner (`run.ts`, started by control): spec, bridge, Bitdeer connector, clock, logs. Tests in `foundry/runner/test/`. It imports the harness by relative path. |
+| `src/foundry/` | Foundry control (`uv run foundry run <task>`): task loader, the env's doors, the label, one attempt. `foundry show` comes in 2.7. |
 | `scripts/setup-harness.sh` | Fresh clone or check-up: harness submodule, Node and Bun versions, harness dependencies, `uv sync`, runner tests. |
-| `experiments/` | Runnable attempts. `02-todo-mcp.ts` is the one in use. |
+| `experiments/` | `01-hello-harness.ts`, the first test, kept as a record. |
 | `config/runner.json` | Which model runs, windows, budget. |
-| `tests/` | Verifier library tests and the gate test for all tasks. |
+| `tests/` | Verifier library tests, the gate test for all tasks, the task format, and Foundry control (label, doors, one attempt with fakes). |
 | `runs/` | One folder per attempt. |
 | `vendor/qvac-harness` | Tether's harness, pinned. Changes go on branches in tetherto/qvac-harness. |
 
@@ -308,13 +321,15 @@ scripts/setup-harness.sh
 # 1. start the app (once); watch it at http://localhost:3100
 cd envs/todo && docker compose up -d --build && cd ../..
 
-# 2. one attempt
+# 2. one attempt (nvm use first: control checks node against .nvmrc)
 nvm use
-MODEL=glm-5.3 node experiments/02-todo-mcp.ts
+uv run foundry run todo/001                     # the model in config/runner.json
+uv run foundry run todo/001 --model glm-5.3     # another entry, this run only
 
 # 3. checks that need no model
 uv run pytest tests/test_task_gates.py -q     # verifiers against correct and wrong end states
 uv run pytest envs/todo/tests -q              # the app and its tools
+uv run pytest tests -q                        # task format, Foundry control
 node --test foundry/runner/test/*.test.ts     # the runner
 ```
 
