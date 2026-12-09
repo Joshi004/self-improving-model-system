@@ -4,6 +4,7 @@
     harness_pin()       the harness commit SIMS's own HEAD pins (the submodule entry)
     harness_warnings()  what is off about the harness checkout, for control to print
     env_hash(env)       sha256 over envs/<env>/'s files as they are on disk
+    files_hash(paths)   the same over any paths (the runner image's code, src/foundry/container.py)
 
 Git is only read here (rev-parse, status, ls-tree, ls-files). An env hash describes the env code on disk, not
 what the running containers were built from; one fresh stack per attempt comes in Phase 3.
@@ -77,22 +78,31 @@ def harness_warnings(harness: dict[str, Any]) -> list[str]:
 def env_hash(env: str, root: Path = ROOT) -> str | None:
     """`sha256:<hex>` over every file git would track in envs/<env>/ (tracked or new, not ignored).
 
-    Each file adds its path and its bytes, in path order, so a rename changes the hash too.
     None when git cannot list the folder.
     """
-    folder = f"envs/{env}"
+    return files_hash([f"envs/{env}"], root)
+
+
+def files_hash(paths: list[str], root: Path = ROOT) -> str | None:
+    """`sha256:<hex>` over every file git would track under `paths` (tracked or new, not ignored).
+
+    Each file adds its path and its bytes, in path order, so a rename changes the hash too.
+    None when git cannot list them or finds no file.
+    """
     try:
-        listed = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", folder)
+        listed = _git(
+            root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *paths
+        )
     except (OSError, subprocess.CalledProcessError):
         return None
-    paths = sorted({p for p in listed.split("\0") if p})
-    if not paths:
+    names = sorted({p for p in listed.split("\0") if p})
+    if not names:
         return None
     digest = hashlib.sha256()
-    for path in paths:
-        file = root / path
+    for name in names:
+        file = root / name
         if not file.is_file():  # listed but deleted in the working tree
             continue
-        digest.update(path.encode() + b"\0")
+        digest.update(name.encode() + b"\0")
         digest.update(file.read_bytes() + b"\0")
     return f"sha256:{digest.hexdigest()}"

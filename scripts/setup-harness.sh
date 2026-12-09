@@ -3,8 +3,13 @@
 #
 #   scripts/setup-harness.sh
 #
-# It never moves an existing harness checkout and installs no tools: when Node or Bun is
-# missing or the wrong version, it says how to install it and stops.
+# Needs git, uv and Docker. It builds the runner's image (the harness installed for Linux inside it)
+# and runs the runner's tests in it. Node and Bun are needed only to run the runner on this machine
+# (`uv run foundry run --host`, as local models need): when they are the right versions, it also
+# installs the harness's dependencies here and runs the runner's tests here; otherwise it says how
+# to install them and goes on.
+#
+# It never moves an existing harness checkout and installs no tools itself.
 
 set -euo pipefail
 
@@ -34,36 +39,48 @@ if [ -n "$(git -C "$HARNESS" status --porcelain)" ]; then
 fi
 echo "harness at $head"
 
-step "node (.nvmrc)"
+step "python (uv)"
+command -v uv >/dev/null || fail "uv not found: 'uv run foundry' needs it (https://docs.astral.sh/uv/)"
+uv sync
+
+step "runner image (docker)"
+docker version --format 'docker {{.Server.Version}}' ||
+  fail "docker does not answer: install Docker and start it"
+tag=$(uv run foundry build)
+echo "image $tag"
+
+step "runner tests, in the image (Linux)"
+docker run --rm --entrypoint node "$tag" --test 'foundry/runner/test/*.test.ts'
+
+step "host toolchain (only for --host runs)"
+host_ok=1
 want_node="v$(tr -d '[:space:]' <.nvmrc)"
 if [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
   # nvm.sh reads unset variables, so relax -u while it runs
   set +u
   . "${NVM_DIR:-$HOME/.nvm}/nvm.sh"
-  nvm use >/dev/null || fail "nvm has no Node $want_node: run 'nvm install' in SIMS"
+  nvm use >/dev/null 2>&1 || true
   set -u
 fi
 have_node=$(node -v 2>/dev/null || true)
-[ "$have_node" = "$want_node" ] || fail "need Node $want_node, found '${have_node:-none}' (nvm install && nvm use)"
-echo "node $have_node"
-
-step "bun"
+if [ "$have_node" != "$want_node" ]; then
+  warn "need Node $want_node for --host runs, found '${have_node:-none}' (nvm install && nvm use)"
+  host_ok=0
+fi
 have_bun=$(bun --version 2>/dev/null || true)
-[ "$have_bun" = "$BUN_VERSION" ] ||
-  fail "need Bun $BUN_VERSION, found '${have_bun:-none}' (under Node $want_node: npm i -g bun@$BUN_VERSION)"
-echo "bun $have_bun"
-
-step "harness dependencies"
-(cd "$HARNESS" && bun install --frozen-lockfile)
-
-step "python (uv)"
-if command -v uv >/dev/null; then
-  uv sync
-else
-  warn "uv not found: 'uv run foundry' and the Python tests need it (https://docs.astral.sh/uv/)"
+if [ "$have_bun" != "$BUN_VERSION" ]; then
+  warn "need Bun $BUN_VERSION for --host runs, found '${have_bun:-none}' (under Node $want_node: npm i -g bun@$BUN_VERSION)"
+  host_ok=0
 fi
 
-step "runner tests"
-node --test foundry/runner/test/*.test.ts
+if [ "$host_ok" = 1 ]; then
+  echo "node $have_node, bun $have_bun"
+  step "harness dependencies, on this machine"
+  (cd "$HARNESS" && bun install --frozen-lockfile)
+  step "runner tests, on this machine"
+  node --test foundry/runner/test/*.test.ts
+else
+  echo "skipped: the runner runs in its container; --host runs need the tools above"
+fi
 
 step "done"

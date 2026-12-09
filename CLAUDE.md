@@ -23,6 +23,8 @@ The phase in progress has a zoomed-in implementation plan in `docs/implementatio
 Code layout:
 - `foundry/runner/`: Foundry's runner (TypeScript, Node 24.23 from `.nvmrc`). It imports the harness by relative
   path (`../../vendor/qvac-harness/...`), not as a package. Tests: `node --test foundry/runner/test/*.test.ts`.
+  It runs in a container by default (`Dockerfile`, `compose.yaml`; `uv run foundry build` builds the image), with
+  `node` on the host under `foundry run --host`.
 - `src/foundry/`: Foundry control (Python, `uv run foundry`).
 - `src/sims/`: the shared verifier library (mounted into each env's control container) and model access.
 - A fresh clone, or a check that the toolchain is right: `scripts/setup-harness.sh`.

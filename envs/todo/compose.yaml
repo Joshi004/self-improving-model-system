@@ -5,9 +5,14 @@
 #   control  :TODO_CONTROL_PORT  the orchestrator's hidden door: health / reset / verify
 #   db                           Postgres 16, internal only
 # Host ports listen on 127.0.0.1 only.
+#
+# Two networks: app holds every service; agent holds mcp and, during an attempt, Foundry's runner
+# (foundry/runner/compose.yaml). So the agent reaches the app only through mcp, never the backend,
+# the database or the control door.
 
 services:
   db:
+    networks: [app]
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: todo
@@ -23,6 +28,7 @@ services:
       retries: 30
 
   backend:
+    networks: [app]
     build: ./backend
     environment:
       DATABASE_URL: postgresql://todo:todo@db:5432/todo
@@ -38,6 +44,7 @@ services:
       retries: 30
 
   mcp:
+    networks: [app, agent]
     build: ./mcp
     environment:
       BACKEND_URL: http://backend:8080
@@ -47,6 +54,7 @@ services:
       - "127.0.0.1:${TODO_MCP_PORT:-8100}:8000"
 
   control:
+    networks: [app]
     build: ./control
     environment:
       DATABASE_URL: postgresql://todo:todo@db:5432/todo
@@ -66,8 +74,13 @@ services:
       - "127.0.0.1:${TODO_CONTROL_PORT:-9100}:9000"
 
   frontend:
+    networks: [app]
     build: ./frontend
     depends_on:
       backend: { condition: service_healthy }
     ports:
       - "127.0.0.1:${TODO_WEB_PORT:-3100}:80"
+
+networks:
+  app: {}
+  agent: {}

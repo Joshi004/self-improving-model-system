@@ -244,6 +244,7 @@ def summary(events: list[Event]) -> dict[str, Any]:
         "sims": start.get("sims"),
         "harness": start.get("harness"),
         "image": start.get("image"),
+        "imageId": start.get("imageId"),
         "startedAt": start_line.get("t") if start_line else None,
         "durationMs": _ms_between(start_line, label_line),
         "label": _data(label_line).get("label"),
@@ -263,6 +264,8 @@ def summary(events: list[Event]) -> dict[str, Any]:
         ),
         "runner": (
             {
+                # host or container
+                "how": _data(runner_start).get("how"),
                 "exitCode": exit_data.get("exitCode"),
                 "durationMs": exit_data.get("durationMs"),
                 "cutOff": exit_data.get("cutOff"),

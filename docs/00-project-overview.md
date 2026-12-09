@@ -47,37 +47,41 @@ a checker we trust. Training has not started.
                      Your Mac
  ┌──────────────────────────────────────────────────────────────────────────┐
  │                                                                          │
- │   uv run foundry run todo/001     Foundry control (src/foundry/)         │
- │        │   holds the control token; health, reset, date, verify, label   │
- │        │                                                                 │
- │        ├── spec.json ──► foundry/runner/run.ts  (no token)               │
- │        │                     │                                           │
- │        │                 qvac-harness (the agent loop)                   │
- │        │                     │                    │                      │
- │        │                     │ model rounds       │ tool calls           │
- │        │                     ▼                    ▼                      │
- │        │       local Qwen3.5-2B       bridge (foundry/runner/bridge.ts)  │
- │        │       or GLM-5.3 on Bitdeer         │                           │
- │        │       (openai-round.ts)             │ MCP over HTTP             │
- │        │                                     ▼                           │
- │        │      ┌──── Docker: envs/todo (one Compose project) ─────────┐   │
- │        │      │  mcp       :8100  agent's door (5 tools)             │   │
- │        │      │  backend   :8180  REST API, the only writer of the DB│   │
- │        │      │  db               Postgres: the world state          │   │
- │        │      │  frontend  :3100  web page you watch live            │   │
- │        └─────►│  control   :9100  hidden door: health, reset, verify │   │
- │   reset/verify│                   (token; the agent can't reach it)  │   │
- │               └──────────────────────────────────────────────────────┘   │
+ │  uv run foundry run todo/001     Foundry control (src/foundry/)          │
+ │       │   holds the control token; health, reset, date, verify, label    │
+ │       │                                                                  │
+ │  ┌────┼──────────────────────── Docker ─────────────────────────────┐    │
+ │  │    ├─ spec.json ─► runner container (foundry/runner/, no token)  │    │
+ │  │    │                  qvac-harness (the agent loop)              │    │
+ │  │    │                   │ model rounds        │ tool calls        │    │
+ │  │    │                   ▼                     ▼                   │    │
+ │  │    │       Bitdeer, internet      bridge (foundry/runner/        │    │
+ │  │    │       (openai-round.ts)        bridge.ts)                   │    │
+ │  │    │                                     │ agent network         │    │
+ │  │    │   envs/todo (one Compose project)   ▼          networks     │    │
+ │  │    │     mcp       :8100  agent's door (5 tools)    app, agent   │    │
+ │  │    │     backend   :8180  REST API, the DB's writer app          │    │
+ │  │    │     db               Postgres: the world state app          │    │
+ │  │    │     frontend  :3100  web page you watch live   app          │    │
+ │  │    └───► control   :9100  hidden door: health,      app          │    │
+ │  │  reset/verify             reset, verify (token)                  │    │
+ │  └──────────────────────────────────────────────────────────────────┘    │
  │                                                                          │
- │   runs/<attempt>/  events.jsonl (everything, in order) · spec.json ·     │
- │                    attempt.json (a summary built from the log)           │
+ │  runs/<attempt>/  events.jsonl (everything, in order) · spec.json ·      │
+ │                   attempt.json (a summary built from the log);           │
+ │                   mounted into the runner at /attempt                    │
+ │  --host: the runner runs with node on the Mac instead (local Qwen)       │
+ │                                                                          │
  └──────────────────────────────────────────────────────────────────────────┘
 ```
 
 Three rules shape this layout:
 
-1. **The agent and the environment are separate.** The harness and the model run outside Docker. The agent can only
-   use the MCP tools. Reset and verify go through a different, token-protected door that the agent never sees.
+1. **The agent and the environment are separate.** The harness runs in its own container (since Phase 2.5), on a
+   network where the only app service is MCP: it cannot reach the backend, the database or the control door. The
+   agent can only use the MCP tools. Reset and verify go through a different, token-protected door that only
+   control holds. (Until the model proxy, 2.6, the runner's network also reaches the internet and the Mac's
+   published ports; the control door still needs the token.)
 2. **The verifier checks the database, not the model's words.** A model that says "done" but didn't change the
    right rows fails.
 3. **Everything happens inside qvac-harness**, at a pinned version, with the student's window. That way the
@@ -86,7 +90,8 @@ Three rules shape this layout:
 ### Why there is a "bridge"
 
 qvac-harness has its own MCP plugin, but it deliberately refuses to connect to servers on `localhost` or private
-networks (a security rule for users' devices). Our environment runs on `localhost`. So the runner builds the MCP
+networks (a security rule for users' devices). Our environment runs on `localhost`, and on a private Docker network
+as the runner's container sees it (`http://mcp:8000/mcp`). So the runner builds the MCP
 tools with the plugin's own code, which gives the same names and descriptions the model would see in deployment,
 and replaces only the network part with a fetch that can reach exactly one URL: the environment's MCP server. That
 is the bridge.
@@ -96,7 +101,7 @@ is the bridge.
 ## 4. One attempt, step by step
 
 This is what `uv run foundry run todo/001` does. Steps 1–4 and 7–8 are Foundry control (Python, on your Mac,
-with the control token); steps 5–6 are the runner, which never sees the token.
+with the control token); steps 5–6 are the runner, in its container, which never sees the token.
 
 1. **Load the task and pick the model.** Control reads `tasks/todo/001/task.yaml` (prompt, tools, run settings)
    and the model entry: `--model glm-5.3`, or the `"model"` in `config/runner.json`.
@@ -107,8 +112,12 @@ with the control token); steps 5–6 are the runner, which never sees the token.
 4. **Read the world's date and write the spec.** The app's "today" is fixed at 2026-12-03 (`SIMS_TODAY`). Control
    reads it (`GET /meta/today`) and writes `runs/<attempt>/spec.json`: the task's prompt, tools and hash, the date,
    the model entry, the MCP URL. No secret goes in it.
-5. **Start the runner** (`node foundry/runner/run.ts runs/<attempt>/spec.json`), with an environment that holds
-   only `PATH`, `HOME`, the harness's own `QVAC_*` settings and, for a remote model, the Bitdeer key. It freezes the
+5. **Start the runner.** By default in a container (`src/foundry/container.py`): control builds the runner's image
+   when its tag is missing (the tag is the harness commit plus a hash of the runner code, so it names what ran), then
+   runs `foundry/runner/compose.yaml`'s `runner` service in the env's Compose project, on its agent network, with
+   `runs/<attempt>/` mounted at `/attempt`. Its environment holds only the harness's own `QVAC_*` settings and, for a
+   remote model, the Bitdeer key. With `--host` it runs as `node foundry/runner/run.ts runs/<attempt>/spec.json` on
+   the Mac instead (local models need this: Docker on macOS has no GPU), with `PATH` and `HOME` added. It freezes the
    harness clock at the spec's date (the model sees "Thursday 2026-12-03" whatever day you run it), and the bridge
    lists the MCP server's tools (as many as the task lists).
 6. **Run.** The harness sends the prompt to the model, runs the tools it calls, and loops. On the way:
@@ -120,8 +129,10 @@ with the control token); steps 5–6 are the runner, which never sees the token.
 7. **Health check again**, then **verify.** The control door loads `tasks/<task>/verifier.py` and runs it against
    the real database.
 8. **Label and save.** Control decides PASS / FAIL / INFRA from the health checks, the runner's report and the
-   verdict, writes the log's closing lines and `attempt.json`, and exits 0 / 2 / 3 (1 when no attempt could start: unknown task or model, the
-   wrong `node`). A runner that hangs is stopped after `--timeout` seconds (default 1800) and the attempt is INFRA.
+   verdict, writes the log's closing lines and `attempt.json`, and exits 0 / 2 / 3 (1 when no attempt could start:
+   unknown task or model, no Docker, a stack started without the agent network, a local model without `--host`, or
+   with `--host` the wrong `node`). A runner that hangs is stopped after `--timeout` seconds (default 1800), its
+   container removed, and the attempt is INFRA.
 
 ---
 
@@ -176,8 +187,11 @@ an activity table with who made it.
 | frontend | 3100 | you: a web page that refreshes every second and highlights rows as the agent changes them |
 | backend | 8180 | everything; the only part that writes to the database |
 | mcp | 8100 | the agent: `list_tasks`, `create_task`, `update_task`, `complete_task`, `delete_task` |
-| control | 9100 | the runner only: `health`, `reset`, `verify` (needs the token) |
+| control | 9100 | Foundry control only: `health`, `reset`, `verify` (needs the token) |
 | db | none | Postgres 16; seed in `db/seed.sql` |
+
+Two networks: `app` holds every service; `agent` holds only `mcp` and, during an attempt, the runner. A stack
+started before Phase 2.5 has neither: restart it (`docker compose up -d` in `envs/todo`).
 
 The seed has 15 tasks across the three lists. `envs/_template/` is the starting point for the next app.
 
@@ -246,8 +260,8 @@ says who saw it, and `data` holds that source's own record.
 
 | Source | What it records |
 |---|---|
-| `control` | `attempt-start` (task and hash, env and hash, SIMS and harness commits, model, prompt, doors, tools), `health`, `reset`, `today`, `runner-start`, `runner-exit`, `verify` (the full verdict), `label` |
-| `runner` | `start` (node, platform), `tools` (the definitions the model was offered, and their hash), `approval` (each tool call it allowed), `error`, and `report` last |
+| `control` | `attempt-start` (task and hash, env and hash, SIMS and harness commits, the runner image's tag and id, model, prompt, doors, tools), `health`, `reset`, `today`, `runner-start` (host or container), `runner-exit`, `verify` (the full verdict), `label` |
+| `runner` | `start` (node, platform: `linux` in the container), `tools` (the definitions the model was offered, and their hash), `approval` (each tool call it allowed), `error`, and `report` last |
 | `harness` | every event the harness emits: `inference-call` (each round's request as the harness built it, system prompt included), tool calls and results, metrics, errors; a round's text and thinking pieces joined into one line each |
 | `model` | each request to a remote model and its answer, exactly as sent and received |
 | `mcp` | each HTTP exchange with the app's MCP server |
@@ -312,9 +326,9 @@ or run alongside this one is still open.
 | `tasks/todo/001` | The task. |
 | `src/sims/verify/` | Shared verifier code (`world.check`). |
 | `src/sims/check.py`, `src/sims/models/` | Model connection checks (`uv run python -m sims.check`). |
-| `foundry/runner/` | Foundry's runner (`run.ts`, started by control): spec, bridge, Bitdeer connector, clock, logs. Tests in `foundry/runner/test/`. It imports the harness by relative path. |
-| `src/foundry/` | Foundry control (`uv run foundry run <task>`): task loader, the env's doors, the label, one attempt. `foundry show` comes in 2.7. |
-| `scripts/setup-harness.sh` | Fresh clone or check-up: harness submodule, Node and Bun versions, harness dependencies, `uv sync`, runner tests. |
+| `foundry/runner/` | Foundry's runner (`run.ts`, started by control): spec, bridge, Bitdeer connector, clock, logs. Tests in `foundry/runner/test/`. It imports the harness by relative path. `Dockerfile` (its image) and `compose.yaml` (its service, merged into an env's project). |
+| `src/foundry/` | Foundry control (`uv run foundry run <task>`, `uv run foundry build`): task loader, the env's doors, the label, one attempt, the runner's container (`container.py`). `foundry show` comes in 2.7. |
+| `scripts/setup-harness.sh` | Fresh clone or check-up: harness submodule, `uv sync`, the runner image and its tests on Linux; with the right Node and Bun, also the harness's dependencies and the runner tests on the Mac (for `--host`). |
 | `experiments/` | `01-hello-harness.ts`, the first test, kept as a record. |
 | `config/runner.json` | Which model runs, windows, budget. |
 | `tests/` | Verifier library tests, the gate test for all tasks, the task format, and Foundry control (label, doors, one attempt with fakes). |
@@ -328,22 +342,23 @@ or run alongside this one is still open.
 From the `SIMS` folder:
 
 ```bash
-# 0. once per clone: harness, Node/Bun check, dependencies, runner tests
+# 0. once per clone: harness, uv sync, the runner image and its tests (needs git, uv, Docker)
 scripts/setup-harness.sh
 
 # 1. start the app (once); watch it at http://localhost:3100
 cd envs/todo && docker compose up -d --build && cd ../..
 
-# 2. one attempt (nvm use first: control checks node against .nvmrc)
-nvm use
+# 2. one attempt, the runner in its container (its image is rebuilt when the code changed)
 uv run foundry run todo/001                     # the model in config/runner.json
 uv run foundry run todo/001 --model glm-5.3     # another entry, this run only
+nvm use && uv run foundry run todo/001 --host --model local   # on the Mac: local models
 
 # 3. checks that need no model
 uv run pytest tests/test_task_gates.py -q     # verifiers against correct and wrong end states
 uv run pytest envs/todo/tests -q              # the app and its tools
-uv run pytest tests -q                        # task format, Foundry control
-node --test foundry/runner/test/*.test.ts     # the runner
+uv run pytest tests -q                        # task format, Foundry control (+ container probes, stack up)
+node --test foundry/runner/test/*.test.ts     # the runner, on the Mac
+docker run --rm --entrypoint node $(uv run foundry build) --test 'foundry/runner/test/*.test.ts'  # on Linux
 ```
 
 Then open the newest folder in `runs/`: `attempt.json` first, then `events.jsonl` for everything that happened, in

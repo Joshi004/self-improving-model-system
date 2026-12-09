@@ -5,7 +5,7 @@ Copied from `envs/todo` (2026-12-03). The generic parts are ready to use; the ap
 | Part | State |
 |---|---|
 | `control/` | **Generic, use as is.** Reset clears every table and re-runs `db/seed.sql`; verify loads `tasks/<app>/<id>/verifier.py`. Set `SIMS_ENV_NAME`. |
-| `compose.yaml`, `.env.example` | Generic: replace `APP` / `APP_` with the app name. |
+| `compose.yaml`, `.env.example` | Generic: replace `APP` / `APP_` with the app name. Keep the two networks (`app` for every service, `agent` for `mcp` only: Foundry's runner joins it) and the MCP service's name `mcp` on port 8000, which Foundry reaches as `http://mcp:8000/mcp`. |
 | `tests/conftest.py` | Generic: the `api` and `control` fixtures (reset before each test). |
 | `frontend/` | Shell: Vite + React + Tailwind + TanStack Query, nginx, the typed client and `useHighlights`. Write `src/App.tsx`. |
 | `backend/`, `mcp/`, `db/` | Skeletons: write the schema, seed, routes and tools. |

@@ -220,7 +220,13 @@ def test_the_recorded_log_validates() -> None:
 
 def test_the_recorded_attempt_json_is_rebuilt_from_its_log() -> None:
     written = json.loads((FIXTURE / "attempt.json").read_text())
-    assert summary(read_events(FIXTURE / EVENTS_FILE)) == written
+    rebuilt = summary(read_events(FIXTURE / EVENTS_FILE))
+    # the summary only gains fields (imageId and runner.how since 2.5): what was written then is
+    # rebuilt the same now
+    assert {k: v for k, v in rebuilt.items() if k in written} | {
+        "runner": {k: v for k, v in rebuilt["runner"].items() if k in written["runner"]}
+    } == written
+    assert rebuilt["imageId"] is None and rebuilt["runner"]["how"] == "host"
 
 
 def test_the_recorded_log_holds_every_part_of_the_attempt() -> None:

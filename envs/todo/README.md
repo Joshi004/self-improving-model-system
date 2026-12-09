@@ -18,10 +18,15 @@ uv run pytest envs/todo/tests # from the SIMS root: 26 checks (backend, MCP, con
 
 All host ports listen on 127.0.0.1 only and can be changed in `.env`.
 
+Two networks: `app` holds every service; `agent` holds only `mcp` and, during an attempt, Foundry's runner
+container (`foundry/runner/compose.yaml`), so the agent reaches the app only through MCP. The runner sends Host
+`mcp:8000`, which `mcp/server.py` allows. A stack started before the networks existed is refused by
+`foundry run`: `docker compose up -d` recreates it.
+
 - **Reset:** `POST /reset` (under a second), or `docker compose down -v && docker compose up -d` (a full rebuild of the database).
 - **Inspect the MCP door by hand:** `npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL `http://localhost:8100/mcp`.
-- **Run an agent on it:** `uv run foundry run todo/001` from `SIMS/` (the runner's bridge is
-  `foundry/runner/bridge.ts`; see `docs/00` §4). Each attempt ends `PASS`, `FAIL` or `INFRA` (exit 0 / 2 / 3) and
+- **Run an agent on it:** `uv run foundry run todo/001` from `SIMS/`: the runner in its container on the agent
+  network, or with `--host` on this machine (the runner's bridge is `foundry/runner/bridge.ts`; see `docs/00` §4). Each attempt ends `PASS`, `FAIL` or `INFRA` (exit 0 / 2 / 3) and
   writes `runs/<attempt>/events.jsonl` (everything, in order) and `attempt.json` (a summary).
   `INFRA` means the env or runner failed (health before/after, a transport error, or a tool result the MCP server
   marked `_meta["sims/infra"]`); the reasons say which. Never use an `INFRA` attempt as data.

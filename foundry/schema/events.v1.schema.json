@@ -176,6 +176,14 @@
                 }
               },
               "image": {
+                "description": "The runner image's tag (src/foundry/container.py); null when the runner ran on the host.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "imageId": {
+                "description": "Docker's id (sha256) of the runner image (since 2.5; absent in older logs); null on the host.",
                 "type": [
                   "string",
                   "null"
@@ -355,9 +363,19 @@
             ],
             "properties": {
               "how": {
+                "description": "host: node on control's machine; container: the runner image on the env's agent network (since 2.5).",
                 "enum": [
-                  "host"
+                  "host",
+                  "container"
                 ]
+              },
+              "image": {
+                "description": "The image's tag, when how is container.",
+                "type": "string"
+              },
+              "container": {
+                "description": "The container's name, when how is container.",
+                "type": "string"
               },
               "timeoutS": {
                 "type": "number"

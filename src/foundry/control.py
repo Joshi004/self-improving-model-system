@@ -4,6 +4,10 @@
     the app's API (envs/<env>/backend)           GET /meta/today
     the MCP door                                 only its URL: the runner is the one that talks to it
 
+A runner on the host reaches MCP at its host port; one in a container reaches it on the env's agent
+network at AGENT_MCP_URL: every env names its MCP service `mcp` and serves it on 8000 at /mcp
+(envs/_template/compose.yaml), and its server allows the Host `mcp:8000`.
+
 The ports and the control token come from envs/<env>/.env (`<ENV>_CONTROL_PORT`, `<ENV>_API_PORT`,
 `<ENV>_MCP_PORT`, `SIMS_CONTROL_TOKEN`; see envs/_template/.env.example). The token is sent on reset
 and verify only, and never leaves control: the runner gets the MCP URL, nothing else from here.
@@ -24,6 +28,7 @@ from foundry.task import ROOT
 
 TIMEOUT_S = 10.0
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+AGENT_MCP_URL = "http://mcp:8000/mcp"
 
 
 class ControlError(RuntimeError):
@@ -57,6 +62,7 @@ class EnvDoors:
     mcp_url: str
     token: str = field(repr=False)
     transport: httpx.BaseTransport | None = field(default=None, repr=False)
+    agent_mcp_url: str = AGENT_MCP_URL
 
     @classmethod
     def from_env(cls, env: str, root: Path = ROOT) -> EnvDoors:

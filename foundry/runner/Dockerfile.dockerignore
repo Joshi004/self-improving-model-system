@@ -1,0 +1,9 @@
+# The runner image's build context is the SIMS root; only these reach it (foundry/runner/Dockerfile).
+*
+!.nvmrc
+!config/runner.json
+!foundry/runner/
+!vendor/qvac-harness/
+vendor/qvac-harness/node_modules
+vendor/qvac-harness/.git
+**/.DS_Store

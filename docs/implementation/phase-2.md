@@ -40,7 +40,7 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | 2.2 | Split control and runner; `uv run foundry run <task>` | ✅ |
 | 2.3 | The event log: one `events.jsonl` per attempt | ✅ |
 | 2.4 | Runner guards: tool allowlist, local-model INFRA, harness version check | ✅ |
-| 2.5 | The runner in a container, on its own network | ⬜ |
+| 2.5 | The runner in a container, on its own network | ✅ |
 | 2.6 | Model proxy: the runner holds no key and has no internet | ⬜ |
 | 2.7 | Terminal reader: `uv run foundry show <attempt>` | ⬜ |
 | 2.8 | Close Phase 2: verifier sign-off, docs, delete this file | ⬜ |
@@ -373,7 +373,7 @@ Changes from the plan:
 
 ---
 
-## 2.5 The runner in a container ⬜
+## 2.5 The runner in a container ✅
 
 **Goal:** the runner runs in its own Linux container, which can reach only the app's MCP door (and the model API
 until 2.6). Your Mac is no longer the machine the harness acts on.
@@ -395,7 +395,8 @@ until 2.6). Your Mac is no longer the machine the harness acts on.
   the place file and office tasks will work in later).
 - `foundry run` starts the runner this way by default. `--host` runs it with `node` on the host, for local GGUF runs
   on the Mac (Docker on macOS has no GPU access).
-- **Development:** a compose option mounts the runner source over the image's copy, so code changes need no rebuild.
+- **Development:** ~~a compose option mounts the runner source over the image's copy~~. Dropped (owner,
+  2026-12-09): `foundry run` builds the image when its tag is missing, so the tag always names the code that ran.
 - `scripts/setup-harness.sh` gains the image build.
 
 **Decide first:** nothing new; see *Open research* for the platform line, which this sub-phase changes.
@@ -412,7 +413,73 @@ Until the research is done, treat container runs as development runs, not traini
   that tries and expects failure);
 - the image builds from a clean clone with only `git`, `docker` and `uv` installed.
 
-**Result:** —
+**Result:** closed 2026-12-09 by Claude (check passed). Built:
+- `foundry/runner/Dockerfile` and `Dockerfile.dockerignore`:
+  - Node 24.23.0 (bookworm-slim) with Bun 1.4.4 copied from `oven/bun`;
+  - the harness's dependencies installed in the image with `bun install --frozen-lockfile`;
+  - then the harness, `.nvmrc`, `config/runner.json` and the runner, tests included.
+  The context is about 46 MB (allow-list ignore file); the image is 4.6 GB.
+- `foundry/runner/compose.yaml`: the `runner` service (profile `runner`). It is on the agent network only, runs as
+  control's uid:gid, has a read-only root with `/tmp` on tmpfs and `HOME=/tmp/home`, and mounts `runs/<id>/` at
+  `/attempt` and `runs/<id>/workspace/` at `/workspace`. It uses no relative path: everything comes in
+  `FOUNDRY_*` variables.
+- `envs/todo/compose.yaml`, `envs/_template/compose.yaml`: networks `app` (every service) and `agent` (`mcp` only).
+- `src/foundry/container.py`:
+  - `image_tag`: `sims-foundry-runner:<harness commit 12>-<code hash 12>`, plus `-d<8>` over the harness's local
+    changes when it is dirty;
+  - `ensure_image`: builds when the tag is missing;
+  - `preflight`: refuses, exit 1, when Docker does not answer or the env's mcp is not on its agent network;
+  - `ContainerRunner`: `docker compose run`, the runner's variables passed by name only, and `docker rm -f` on a
+    timeout or Ctrl-C;
+  - `uv run foundry build`.
+- Control:
+  - the container is the default and `--host` keeps the node path; `--model local` without `--host` is refused;
+  - the spec's MCP URL in a container is `http://mcp:8000/mcp` (`control.AGENT_MCP_URL`);
+  - the header carries `image` and a new `imageId`; `runner-start` carries `how: container`, `image` and
+    `container`; `attempt.json` gains `imageId` and `runner.how`;
+  - `provenance.files_hash` now serves both the env hash and the image tag;
+  - the schema only gains fields.
+- `scripts/setup-harness.sh`: needs git, uv and Docker. It builds the image and runs the runner tests in it. Node
+  and Bun only matter for `--host` and are warned about when missing.
+- Tests:
+  - `tests/test_runner_container.py`: the tag, the compose command and its environment, a timed-out container
+    removed, the files' shape, the local-model refusal;
+  - container cases in `tests/test_foundry_run.py`;
+  - `tests/test_runner_isolation.py`: probes from a real runner container, skipped without Docker or the stack.
+  Counts: 266 Python tests passed (20 skipped: the harness's bench); 63 runner tests on the Mac and in the image.
+
+Check:
+- PASS on `glm-5.3-flash` with the runner in the container (`2026-12-09T12-31-23Z_todo-001_c06e66`).
+  - `toolsHash` `sha256:4b9100c3…` as before.
+  - The header holds `image` `sims-foundry-runner:9f36786d0112-345ab81505bc` and its `imageId`.
+  - `runner/start` says `linux`/`arm64`, and the system prompt says "You run on Linux.".
+  - The attempt's files are the user's own, and the token is in none of them.
+- From inside the runner container:
+  - `mcp:8000` is open;
+  - `backend`, `db`, `control` and `frontend` do not resolve (ENOTFOUND), and their app-network addresses do not
+    answer;
+  - `env` shows no control token.
+- The image builds from a clean clone. The clone had these changes copied over, since they are not committed. The
+  setup script ran with only git, Docker and uv on PATH and computed the same tag. A `--no-cache --pull` build took
+  about 2 minutes, and the 63 runner tests passed in that image.
+- Also checked:
+  - `--host` still PASSes (`2026-12-09T12-31-42Z_todo-001_6bee8c`);
+  - local Qwen with `--host` PASSed (`2026-12-09T12-32-06Z_todo-001_a963d3`);
+  - `--timeout 3` gives INFRA, exit 3, a valid log, and no container left behind.
+- **The host gateway is open, as expected until 2.6.** From the runner, `host.docker.internal` reaches all four
+  published ports (3100 web, 8180 API, 8100 MCP, 9100 control). The bridge's gateway address refuses them. So the
+  runner could call the backend API directly, which takes no token. The control door still needs the token. Phase
+  2 offers only MCP tools, so the model has no way to make such a call.
+
+Changes from the plan:
+- No source mount for development: the image is rebuilt when its tag is missing.
+- `--model local` without `--host` is refused.
+- `uv run foundry build` was added.
+- The image copies the harness working tree, not the pinned commit, and the tag says when it is dirty.
+- The image also holds `config/runner.json`, because the runner tests read it.
+- The platform is recorded in the runner's `start` line, not in the header.
+- The container's time zone is UTC, so the date stamp reads `+00:00`; the date itself is unchanged.
+- The image is 4.6 GB, not trimmed.
 
 ---
 
@@ -431,7 +498,9 @@ command run by the model cannot then send anything out.
 safe while only MCP tools are offered.
 
 **Check:** a test from inside the runner container that reaching the internet directly fails; a run still PASSes;
-the runner's environment carries no model key.
+the runner's environment carries no model key; the host-gateway probe in `tests/test_runner_isolation.py`
+(`host.docker.internal` and the gateway address on the published ports) becomes a must-fail (2.5 found all four
+ports open through `host.docker.internal`).
 
 **Result:** —
 
@@ -503,3 +572,5 @@ controls. Questions:
 | 2026-12-09 | 2.3 closed by Claude. Changes from the plan: a separate `today` line; line content under `data`; the runner's report is a log line; `jsonschema` a main dependency; control, not the runner, records the harness commit |
 | 2026-12-09 | 2.4 decisions (owner): the harness version check warns and records, never refuses, and there is no `--dev`; harness `error` events are INFRA except the remote budget and a context overflow, which stay FAIL |
 | 2026-12-09 | 2.4 closed by Claude. Changes from the plan: the harness check warns instead of refusing; the allowlist is checked on every model request and on every `inference-call` event; the env's tools are compared with the task's by name at bridge setup |
+| 2026-12-09 | 2.5 decisions (owner): the host gateway is probed and recorded in 2.5 and closed in 2.6, whose check asserts it; no source mount for development: `foundry run` builds the image when its tag is missing; `--model local` without `--host` is refused |
+| 2026-12-09 | 2.5 closed by Claude. Changes from the plan: no dev mount; `foundry build`; the image copies the harness working tree and its tag marks local changes; the platform is in the runner's `start` line; the host gateway reaches the published ports until 2.6 |

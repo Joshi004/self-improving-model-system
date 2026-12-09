@@ -55,21 +55,35 @@ async def check_bitdeer() -> bool:
                 {"role": "user", "content": "Mark task 7 as done, then tag it 'late'."},
             ]
             first = await client.chat(messages, tools=TOOLS, max_tokens=2048)
-            calls = [(c["function"]["name"], json.loads(c["function"]["arguments"]))
-                     for c in first.tool_calls]
+            calls = [
+                (c["function"]["name"], json.loads(c["function"]["arguments"]))
+                for c in first.tool_calls
+            ]
             print(f"  turn 1: {first.latency_s:.2f}s, tool calls: {calls}")
             if {name for name, _ in calls} != {"complete_task", "add_tag"}:
                 print("  FAIL: expected calls to complete_task and add_tag")
                 return False
 
-            messages.append({"role": "assistant", "content": first.message.get("content") or "",
-                             "tool_calls": first.tool_calls})
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": first.message.get("content") or "",
+                    "tool_calls": first.tool_calls,
+                }
+            )
             for call in first.tool_calls:
-                messages.append({"role": "tool", "tool_call_id": call["id"],
-                                 "content": FAKE_RESULTS[call["function"]["name"]]})
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "content": FAKE_RESULTS[call["function"]["name"]],
+                    }
+                )
             second = await client.chat(messages, tools=TOOLS, max_tokens=1024)
-            print(f"  turn 2: {second.latency_s:.2f}s, finish={second.finish_reason}, "
-                  f"answer={(second.message.get('content') or '')[:80]!r}")
+            print(
+                f"  turn 2: {second.latency_s:.2f}s, finish={second.finish_reason}, "
+                f"answer={(second.message.get('content') or '')[:80]!r}"
+            )
             return second.finish_reason == "stop"
     except BitdeerError as exc:
         print(f"  FAIL: {exc}")
@@ -86,9 +100,12 @@ async def check_gateway(run_qwen: bool) -> bool:
                 print("  sending one Qwen3.8 request (a stopped server takes 3-10 min to start)...")
                 result = await gw.qwen38_generate(
                     [{"role": "user", "content": "Reply with the single word: ready"}],
-                    thinking=False, max_tokens=16,
+                    thinking=False,
+                    max_tokens=16,
                 )
-                print(f"  qwen38 answer: {result.get('content')!r}, timings: {result.get('timings')}")
+                print(
+                    f"  qwen38 answer: {result.get('content')!r}, timings: {result.get('timings')}"
+                )
         return True
     except GatewayError as exc:
         print(f"  FAIL: {exc}")

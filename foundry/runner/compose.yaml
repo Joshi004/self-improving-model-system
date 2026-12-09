@@ -1,0 +1,30 @@
+# Foundry's runner as a service of an env's Compose project (phase 2.5). Merged with the env's own
+# file, so the env does not know about the runner; Foundry control runs it (src/foundry/container.py):
+#
+#   docker compose -f envs/<env>/compose.yaml -f foundry/runner/compose.yaml \
+#     run --rm -T --no-deps --name foundry-runner-<attempt> [-e NAME ...] runner /attempt/spec.json
+#
+# No relative path here: with several -f files they resolve from envs/<env>/. Control fills in:
+#   FOUNDRY_RUNNER_IMAGE     the image's tag (uv run foundry build)
+#   FOUNDRY_ATTEMPT_DIR      runs/<attempt>/, absolute: spec.json in, events.jsonl out
+#   FOUNDRY_WORKSPACE_DIR    runs/<attempt>/workspace/, empty (where file tasks will work, later)
+#   FOUNDRY_UID, FOUNDRY_GID control's user, so what the runner writes is the user's own
+#
+# The runner is on the agent network only: mcp is the one service it can reach there. The network is
+# not internal until the model proxy (2.6), as the runner calls the model API itself.
+
+services:
+  runner:
+    image: ${FOUNDRY_RUNNER_IMAGE:?run through uv run foundry run}
+    # never started by a plain `docker compose up` of the env
+    profiles: [runner]
+    networks: [agent]
+    user: "${FOUNDRY_UID:?}:${FOUNDRY_GID:?}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      HOME: /tmp/home
+    volumes:
+      - ${FOUNDRY_ATTEMPT_DIR:?}:/attempt
+      - ${FOUNDRY_WORKSPACE_DIR:?}:/workspace

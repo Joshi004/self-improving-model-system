@@ -2,16 +2,17 @@
 
     1. health, reset, the world's date               (control door and API; the token stays here)
     2. runs/<attempt>/spec.json                      (everything the runner needs, no secret)
-    3. the runner: node foundry/runner/run.ts <spec> (the model loop; appends its lines, report last)
+    3. the runner (the model loop; appends its lines, report last): by default a container on the
+       env's agent network (src/foundry/container.py), or `node foundry/runner/run.ts` with --host
     4. health, verify, label                         (src/foundry/label.py)
     5. runs/<attempt>/attempt.json                   (the summary, built from the log), exit 0 / 2 / 3
 
 Every step is a line in runs/<attempt>/events.jsonl (src/foundry/events.py): control writes the
 opening lines, the runner appends its own, and control writes the closing ones after it exits.
 
-The runner is started with an environment built from nothing: PATH, HOME, the temp folder, the
-harness's own QVAC_* settings and, for a remote model, the Bitdeer key (until the model proxy, 2.6).
-So the control token cannot reach it, even by inheritance.
+The runner is started with an environment built from nothing: the harness's own QVAC_* settings,
+for a remote model the Bitdeer key (until the model proxy, 2.6) and, on the host only, PATH, HOME,
+the temp folder, LANG and TERM. So the control token cannot reach it, even by inheritance.
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ SPEC_VERSION = 2
 RUNNER_ENTRY = "foundry/runner/run.ts"
 TODAY_SOURCE = "GET /meta/today"
 DEFAULT_TIMEOUT_S = 1800.0
-# copied from control's environment into the runner's; nothing else is
+# copied from control's environment into a host runner's; nothing else is (a container has its own)
 RUNNER_ENV_KEYS = ("PATH", "HOME", "TMPDIR", "LANG", "TERM")
 RUNNER_ENV_PREFIX = "QVAC_"
 # from SIMS/.env, for a remote model only
@@ -50,7 +51,28 @@ T = TypeVar("T")
 
 
 class RunnerError(RuntimeError):
-    """The runner cannot be started at all (no node, the wrong node): nothing was touched."""
+    """The runner cannot be started at all (the wrong node, no image, no Docker): nothing was touched."""
+
+
+@dataclass(frozen=True)
+class Placement:
+    """Where the runner runs, for the log: on the host, or in a container from an image."""
+
+    how: str  # "host" or "container"
+    image: str | None = None
+    image_id: str | None = None
+
+    @property
+    def in_container(self) -> bool:
+        return self.how == "container"
+
+
+HOST = Placement("host")
+
+
+def container_name(attempt: str) -> str:
+    """The runner container's name: one per attempt, so control can stop it by name."""
+    return f"foundry-runner-{attempt}"
 
 
 @dataclass(frozen=True)
@@ -107,10 +129,11 @@ def runner_env(
     *,
     environ: dict[str, str] | None = None,
     sims_env: Path = ROOT / ".env",
+    host: bool = True,
 ) -> dict[str, str]:
     """The runner's whole environment, built from nothing (module docstring)."""
     source = os.environ if environ is None else environ
-    env = {key: source[key] for key in RUNNER_ENV_KEYS if key in source}
+    env = {key: source[key] for key in RUNNER_ENV_KEYS if key in source} if host else {}
     env.update({k: v for k, v in source.items() if k.startswith(RUNNER_ENV_PREFIX)})
     if choice.remote and sims_env.is_file():
         values = dotenv_values(sims_env)
@@ -159,6 +182,7 @@ def run_attempt(
     doors: EnvDoors,
     *,
     start_runner: StartRunner = start_node_runner,
+    place: Placement = HOST,
     environ: dict[str, str] | None = None,
     out_root: Path = ROOT / "runs",
     timeout: float = DEFAULT_TIMEOUT_S,
@@ -181,7 +205,7 @@ def run_attempt(
             return None
 
     say(f"\n=== {task.id} ({_shown(choice)}) ===\nid: {attempt}\nuser: {task.prompt}\n")
-    header = _header(attempt, task, choice)
+    header = _header(attempt, task, choice, place)
     # never refused, only said and recorded: the header holds commit, dirty and the pin
     for warning in harness_warnings(header["harness"]):
         say(f"! {warning}")
@@ -215,16 +239,22 @@ def run_attempt(
             task=task,
             choice=choice,
             today=today,
-            mcp_url=doors.mcp_url,
+            # the runner reaches mcp by its service name on the agent network, or by the host port
+            mcp_url=doors.agent_mcp_url if place.in_container else doors.mcp_url,
             next_seq=next_seq,
         )
         spec_file.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
-        log.append(
-            "control",
-            "runner-start",
-            {"how": "host", "timeoutS": timeout, "nextSeq": next_seq, "spec": spec_file.name},
-        )
-        runner = start_runner(spec_file, runner_env(choice, environ=environ), timeout)
+        started: dict[str, Any] = {
+            "how": place.how,
+            "timeoutS": timeout,
+            "nextSeq": next_seq,
+            "spec": spec_file.name,
+        }
+        if place.in_container:
+            started |= {"image": place.image, "container": container_name(attempt)}
+        log.append("control", "runner-start", started)
+        env = runner_env(choice, environ=environ, host=not place.in_container)
+        runner = start_runner(spec_file, env, timeout)
         tail = log.resume()
         log.append(
             "control",
@@ -269,7 +299,7 @@ def run_attempt(
     return AttemptResult(attempt, folder, labelled)
 
 
-def _header(attempt: str, task: Task, choice: ModelChoice) -> dict[str, Any]:
+def _header(attempt: str, task: Task, choice: ModelChoice, place: Placement) -> dict[str, Any]:
     """The log's first line: what ran, from which code, on what (foundry/schema/events.v1)."""
     return {
         "attemptId": attempt,
@@ -278,8 +308,9 @@ def _header(attempt: str, task: Task, choice: ModelChoice) -> dict[str, Any]:
         "sims": git_pin(ROOT),
         # with the commit SIMS pins: a dirty or off-pin harness is a development run
         "harness": {**git_pin(HARNESS_DIR), "pinned": harness_pin()},
-        # the runner image's tag, from 2.5; null while the runner runs on the host
-        "image": None,
+        # the runner image's tag and Docker's id for it; both null when the runner ran on the host
+        "image": place.image,
+        "imageId": place.image_id,
         "model": choice.as_spec(),
         "prompt": task.prompt,
         "doors": list(task.doors),

@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from foundry.attempt import RunnerExit, attempt_id, run_attempt, runner_env
+from foundry.attempt import HOST, Placement, RunnerExit, attempt_id, run_attempt, runner_env
 from foundry.control import ControlError, Health
 from foundry.events import EVENTS_FILE, EventLog, read_events, validate
 from foundry.models import ModelChoice, choose_model
@@ -52,6 +52,7 @@ class FakeDoors:
     verify_error: str | None = None
     env: str = "todo"
     mcp_url: str = "http://localhost:8100/mcp"
+    agent_mcp_url: str = "http://mcp:8000/mcp"
     token: str = TOKEN
     calls: list[str] = field(default_factory=list)
 
@@ -141,12 +142,14 @@ def attempt(
     runner: FakeRunner,
     choice: ModelChoice = REMOTE,
     said: list[str] | None = None,
+    place: Placement = HOST,
 ):
     return run_attempt(
         load_task("todo/001"),
         choice,
         doors,  # type: ignore[arg-type]
         start_runner=runner,
+        place=place,
         environ=SHELL,
         out_root=tmp_path,
         say=(said.append if said is not None else lambda _line: None),
@@ -199,7 +202,8 @@ def test_the_log_holds_both_writers_in_one_order(tmp_path: Path) -> None:
     assert header["env"]["name"] == "todo" and header["env"]["hash"].startswith("sha256:")
     assert header["model"] == REMOTE.as_spec()
     assert header["tools"] == list(task.tools) and header["doors"] == ["mcp"]
-    assert header["image"] is None
+    assert header["image"] is None and header["imageId"] is None
+    assert events[4]["data"]["how"] == "host"
     assert set(header["sims"]) == {"commit", "dirty"}
     assert set(header["harness"]) == {"commit", "dirty", "pinned"}
     assert events[4]["data"]["nextSeq"] == 5
@@ -258,6 +262,44 @@ def test_the_runner_gets_no_control_token(tmp_path: Path) -> None:
         "HOME",
         "QVAC_LLM_VERBOSITY",
     }
+
+
+# --- the runner in a container (phase 2.5) ------------------------------------------------------
+
+IN_CONTAINER = Placement("container", "sims-foundry-runner:abc-def", "sha256:0123")
+
+
+def test_a_container_attempt_records_its_image_and_reaches_mcp_on_the_agent_network(
+    tmp_path: Path,
+) -> None:
+    runner = FakeRunner()
+    result = attempt(tmp_path, FakeDoors(), runner, place=IN_CONTAINER)
+    assert result.labelled.label == "PASS"
+    assert runner.spec["mcp"] == {"name": "todo", "url": "http://mcp:8000/mcp"}
+    log = result.dir / EVENTS_FILE
+    assert validate(log) == []
+    events = read_events(log)
+    header = events[0]["data"]
+    assert (header["image"], header["imageId"]) == ("sims-foundry-runner:abc-def", "sha256:0123")
+    assert events[4]["data"] | {"timeoutS": 0} == {
+        "how": "container",
+        "image": "sims-foundry-runner:abc-def",
+        "container": f"foundry-runner-{result.attempt_id}",
+        "timeoutS": 0,
+        "nextSeq": 5,
+        "spec": "spec.json",
+    }
+    summary = json.loads((result.dir / "attempt.json").read_text())
+    assert summary["image"] == "sims-foundry-runner:abc-def" and summary["imageId"] == "sha256:0123"
+    assert summary["runner"]["how"] == "container"
+
+
+def test_a_container_runner_gets_no_host_variables(tmp_path: Path) -> None:
+    runner = FakeRunner()
+    attempt(tmp_path, FakeDoors(), runner, place=IN_CONTAINER)
+    # the container has its own PATH and HOME; only the harness settings and the model key go in
+    assert set(runner.env) - {"BITDEER_API_KEY", "BITDEER_BASE_URL"} == {"QVAC_LLM_VERBOSITY"}
+    assert TOKEN not in runner.env.values() and TOKEN not in runner.spec_text
 
 
 def test_runner_env_holds_the_model_key_only_for_a_remote_model(tmp_path: Path) -> None:
