@@ -1,0 +1,699 @@
+# Phase 3 implementation: stacks, batches and the first task set
+
+**Status:** in progress. 3.0 closed (2026-12-10). D1 decided; D2–D15 are open, each with a recommendation.
+
+**What this is:** the zoomed-in plan for Phase 3 of `docs/03-trajectory-framework-plan.md`, split into sub-phases
+(3.0 to 3.9) that are built and closed one after another.
+
+**Lifetime:** temporary. When every sub-phase is closed, the lasting facts move into `docs/00-project-overview.md`,
+`docs/03-trajectory-framework-plan.md` and `notes/notes05.md` (sub-phase 3.9), and this file is deleted. Nothing
+else should link to it for the long term.
+
+**Started:** 2026-12-09 (planning). Background: Phase 2 left Foundry able to run one attempt at a time, on one
+copy of the to-do app, with one task (todo/001).
+
+---
+
+## Phase 3 in short
+
+Today: one task, one copy of the to-do app, one attempt at a time. Phase 3 ends with:
+
+1. **Stacks.** Several copies of an app run side by side. Each attempt has one copy to itself, reset before it
+   starts.
+2. **Batches.** One command runs tasks × models × K attempts over those copies, in parallel, and records the batch.
+3. **A report.** Pass rates per task and model in the terminal, with the verifier's reasons for each FAIL.
+4. **Tasks.** 15–20 tasks: about 10 on the to-do app and about 8 on a second app built in this phase. You sign off
+   every verifier.
+5. **The run.** One batch of 200 attempts, and 20 of its trajectories read by you.
+
+The engineering in 1–3 is small and well understood. The long part is 4, because every task needs a verifier that
+you review and sign off. So the order is:
+- the tools first, tested on todo/001;
+- then the tasks, each one checked with a few teacher runs before it reaches you;
+- then the big run.
+
+Words used in this plan:
+
+| Word | Meaning |
+|---|---|
+| **Stack** | One running copy of an env: its own Compose project (`todo-s1`, `todo-s2`, ...), with its own database, MCP server, control door and ports. The env's own stack (`todo`, from `envs/todo/.env`) stays yours, for watching and for the gate tests. |
+| **Batch** | A planned set of attempts (tasks × models × K) run together and recorded in `batches/<batch>/`. Each attempt is still an ordinary attempt in `runs/<attempt>/`. |
+| **Quick batch** | A small batch for one new task (glm-5.3 × 5, glm-5.3-flash × 3), to see how it behaves before you review it. |
+| **Pass rate** | PASS out of PASS + FAIL, for one task and one model, shown as a count (4/5). INFRA attempts never count in it. |
+
+---
+
+## How to use this document
+
+**For you:**
+1. Read *Phase 3 in short*.
+2. Read *Decisions for you*. Each decision says when it is needed and what I recommend. You can answer them all
+   now ("all as recommended except D7 and D11" is enough), or as each sub-phase comes up.
+3. The status table shows which sub-phases need you. Each sub-phase says what gets built, why, and the check that
+   closes it.
+
+**For Claude:**
+- Work on one sub-phase at a time, in order, unless the owner says otherwise. Do not start the next one before the
+  current one's check passes and it is closed.
+- Close a sub-phase yourself when its check passes. Stop for the owner on:
+  - its *Decide first* items;
+  - verifier sign-offs and gate rules;
+  - checks marked **you**.
+- Before starting a sub-phase, re-read it here and make sure its decisions are recorded in the *Decided* column.
+- When a sub-phase closes:
+  - update its status in the table and in its heading;
+  - write the outcome in its *Result* line (what was built, what changed from the plan);
+  - record changes of plan in the change log at the end.
+- Ask the owner before any batch bigger than a quick batch (more than about 20 attempts on a paid model).
+- Working style is build-and-explain (`docs/02-learning-mode-agreement.md`). The owner owns verifiers and gate
+  rules.
+- Git is read-only (`CLAUDE.md`): leave changes in the working tree and list the changed files.
+
+Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
+
+---
+
+## Status
+
+| Sub-phase | What | Size | Needs you | Status |
+|---|---|---|---|---|
+| 3.0 | Platform line: research what the harness's `platform` setting controls | S | decide D1 (any time before 3.7) | ✅ |
+| 3.1 | Stacks: several copies of an env; `foundry run --stack`; one attempt per stack | M | D2, D3 | ⬜ |
+| 3.2 | Batches: `foundry batch run`, parallel attempts, the batch record, retry, resume | M | D4, D5 | ⬜ |
+| 3.3 | Report and sample: pass rates per task × model; picking attempts to read | S | — | ⬜ |
+| 3.4 | To-do tasks: about 9 new ones, each checked with a quick batch | L | D6–D10; sign off each verifier | ⬜ |
+| 3.5 | Second app, built from the template | L | D11; look at the app | ⬜ |
+| 3.6 | Second-app tasks: about 8 | L | sign off each verifier | ⬜ |
+| 3.7 | The 200-attempt batch, after a pilot | M | D12, D13; the go-ahead | ⬜ |
+| 3.8 | Hand review of 20 trajectories | S | read and judge 20 | ⬜ |
+| 3.9 | Close Phase 3: docs, notes, delete this file | S | — | ⬜ |
+
+Size is relative: S small, M medium, L large. The L ones are large mostly because of review rounds.
+
+**Phase 3 is done when** (from docs/03, plus what this plan adds):
+- 200 attempts have finished as PASS or FAIL (INFRA attempts are retried and not counted);
+- `foundry report` gives pass rates per task × model;
+- 20 trajectories have been read by you, with your verdicts saved;
+- 15–20 tasks over two apps pass their gates, and you have signed off every verifier;
+- attempts run in parallel, never two on one stack, and a stopped runner is removed before verify;
+- the platform line is decided and in place;
+- all tests pass (Python, the runner's, each env's).
+
+---
+
+## Decisions for you
+
+"By" is the sub-phase that cannot start without the decision. Reasons are below the table.
+
+| # | Decision | By | Recommendation | Decided |
+|---|---|---|---|---|
+| D1 | What training runs say in the harness's "You run on <OS>." line (and whatever else `platform` controls) | 3.7 | Decide after 3.0's write-up | The real host the attempt ran on; harness default kept (2026-12-10) |
+| D2 | Reuse a pool of stacks (reset between attempts), or start a fresh stack for every attempt | 3.1 | Reuse | — |
+| D3 | Stack ports: Docker picks free ones, or fixed ports per stack | 3.1 | Docker picks | — |
+| D4 | How many attempts run at once by default | 3.2 | 4, then set from the 3.7 pilot | — |
+| D5 | What a batch does with an INFRA attempt | 3.2 | Retry once; keep both | — |
+| D6 | The to-do world: grow the one shared seed, or give tasks their own seeds | 3.4 | Grow the shared seed | — |
+| D7 | How verifiers match text the model writes (a new task's title, an edited note) | 3.4 | Exact after normalising case, spaces and a trailing full stop | — |
+| D8 | Tasks whose right answer is to change nothing (an impossible request) | 3.4 | Leave them out of Phase 3 | — |
+| D9 | New MCP tools on the to-do app when tasks need them | 3.4 | Yes, as the task list needs | — |
+| D10 | The to-do task list | 3.4 | Start from the draft in Appendix A | — |
+| D11 | The second app | 3.5 | Calendar | — |
+| D12 | What the 200 attempts are | 3.7 | Every task × (glm-5.3 × 5, glm-5.3-flash × 3, the local student × 3) | — |
+| D13 | Run the 200 from a committed tree only | 3.7 | Yes | — |
+| D14 | The hand-review sample | 3.8 | 20 attempts: about 14 PASS and 6 FAIL, every task at least once | — |
+| D15 | docs/03's two optional items: seed dates relative to "today", and faster resets (a template database) | 3.7 | Defer both | — |
+
+**Reasons:**
+
+- **D1:** the line is in every system prompt, and `platform` also decides which skills the harness offers and how
+  some tools behave. You asked not to change it before that is fully known. 3.0 finds out; you decide after.
+- **D2:** reset already clears every table, reloads the seed and retakes the snapshot that verifiers compare with.
+  3.1 adds two rules: one attempt per stack at a time, and the runner removed before verify. With those, nothing
+  carries over from one attempt to the next. A fresh stack per attempt would add its start time to every attempt
+  (3.1 measures it) and buy no extra isolation. docs/03's principle "attempts never share a database" becomes
+  "never at the same time".
+- **D3:** with Docker choosing, stack ports can't clash with each other or with anything else on the Mac (the GPU
+  tunnel, other projects). `foundry stack ls` prints each stack's page and ports. Everything stays on 127.0.0.1.
+- **D4:** 4 is a safe start on a Mac (about 20 app containers plus runners). The pilot in 3.7 measures it.
+- **D5:** INFRA says nothing about the model. One retry recovers a passing glitch, and a second INFRA in a row
+  points to a real problem to look at. Both attempts stay on disk.
+- **D6:** one world per app is how todo/001 works, and it keeps reset the same for every env. Rule: growing the
+  seed must not change todo/001's answer or gates; its gates are rerun. Per-task seeds would change the control door
+  of every env, and nothing needs that yet.
+- **D7:** today `Created(...)` needs exact values. A model asked to add "Call the plumber" may write "call the
+  plumber" or end with a full stop. Fully exact makes such tasks fail for nothing; loose matching ("contains
+  plumber") lets wrong answers pass. The recommendation is one named helper in `sims.verify` that a verifier opts
+  into, field by field. This is a gate rule, so it is yours.
+- **D8:** the gate test requires the untouched start state to FAIL. A task whose right answer is "change nothing"
+  passes on the start state, so it would need an exception to that rule. That is worth doing later, not now.
+- **D9:** the MCP tools can't show a task's notes or reopen a done task, so some natural tasks are impossible
+  today. Each task's tool allowlist decides what its model is offered, so adding tools does not change what
+  todo/001's model sees.
+- **D11:**
+  - Calendar is the same personal-assistant domain as QVAC's users.
+  - It brings new skills: times, durations, free slots, conflicts.
+  - Its fields are structured, so verifiers stay exact.
+  - With the to-do app it is the natural pair for Phase 5's multi-app tasks.
+  - Alternatives: contacts/CRM has similar structure but little time logic; email is close to daily use, but
+    message bodies are free text, which is hard to verify.
+- **D12:** with 18 tasks this is 90 + 54 + 54 = 198. The teacher's rates show which tasks work. The student's rates
+  are the baseline Phase 7 has to beat, and show where training data should help most. Local attempts run one at
+  a time on the Mac.
+- **D13:** every attempt records the SIMS and harness commits. A dirty tree means the code that ran can't be
+  recovered later. The batch warns and asks when either has local changes.
+- **D14:** PASS trajectories become training data, so a wrong PASS costs the most. Some FAILs are still read, to
+  catch a verifier that is too strict.
+- **D15:** date variety matters when training data is put together (Phase 4 or 7), not for Phase 3's pass rates. A
+  reset takes under a second today; a template database is worth it only if the pilot shows that resets or stack
+  starts take a real share of the time.
+
+---
+
+## Why this order
+
+- **3.0 first.** It is reading, not building, and its decision (D1) can take time: you can decide while 3.1–3.6
+  are built. It must be settled before 3.7, the first run whose attempts may become training data.
+- **The tools (3.1–3.3) before the tasks.** They are quick, and they make your reviews cheaper. Each new task gets a
+  quick batch (8 teacher runs, a minute or two) before you see it, so you review a verifier together with real runs
+  and their FAIL reasons, not only its gates. todo/001 is enough to build and test the tools.
+- **To-do tasks (3.4) before the second app (3.5).** The to-do app exists, so the task-writing pattern, the
+  verifier helpers (D7) and the review rhythm get worked out on a known app first. Building the second app then
+  overlaps with your sign-offs of the to-do tasks.
+- **The big run (3.7) after all the building.** It needs every task signed off and the platform line decided. It
+  starts with a short pilot that sets how many attempts run at once.
+- **Hand review (3.8) last,** from a sample of that run.
+
+Who waits on whom:
+
+```
+Claude builds:  3.0 → 3.1 → 3.2 → 3.3 → 3.4 → 3.5 → 3.6 → 3.7 → (3.8) → 3.9
+You:            D1 any time before 3.7
+                D2–D5 before 3.1 and 3.2
+                D6–D10 before 3.4; then sign off the to-do verifiers in groups, while 3.5 is built
+                D11 before 3.5; sign off the second app's verifiers during 3.6
+                D12, D13 and the go-ahead for 3.7
+                3.8: read 20 trajectories
+```
+
+---
+
+## Where we end up
+
+Commands:
+
+```
+uv run foundry stack up todo -n 4          # new: stacks todo-s1 … todo-s4
+uv run foundry stack ls                    # new: each stack: env hash, state, busy or free, page and ports
+uv run foundry stack down todo             # new: remove them
+
+uv run foundry run todo/001 --stack todo-s2      # as today, on that stack (default: the env's own stack)
+
+uv run foundry batch run --tasks 'todo/*' 'calendar/*' --models glm-5.3,glm-5.3-flash -k 5   # new
+uv run foundry batch resume <batch>        # new: run what an interrupted batch left
+uv run foundry report <batch|latest>       # new: pass rates per task × model
+uv run foundry sample <batch> -n 20        # new: attempts to read by hand, in batches/<batch>/review.md
+uv run foundry show <attempt>              # as today
+```
+
+One batch:
+
+```
+foundry batch run   (one process on the Mac)
+  │ plan: tasks × models × K, rep by rep              → batches/<batch>/batch.json
+  │ stacks: starts the ones it needs, restarts stale ones; builds the runner image once
+  │
+  │ loop: take the next attempt and a free stack of its env
+  │   └─ child process: foundry run <task> --model M --stack todo-s2 --batch <batch>:<n>
+  │        today's single-attempt path: lock the stack, health, reset, spec, runner container
+  │        (+ model proxy), remove them, health, verify, label
+  │        files → runs/<attempt>/ (as today)        terminal output → batches/<batch>/console/<n>.log
+  │   exit 0 or 2: a result · 3 (INFRA): retried once · 1 (could not start): start no more attempts
+  │
+  └ at the end: prints the report
+
+Docker
+ ┌ todo-s1 ───────────────────┐ ┌ todo-s2 ───────────────────┐   ┌ calendar-s1 ───────────────┐
+ │ db backend mcp control     │ │ db backend mcp control     │   │ db backend mcp control     │
+ │ frontend                   │ │ frontend                   │   │ frontend                   │
+ │ agent network: mcp, runner │ │ agent network: mcp, runner │   │ agent network: mcp, runner │
+ └────────────────────────────┘ └────────────────────────────┘   └────────────────────────────┘
+   one attempt at a time on each; reset before every attempt
+```
+
+Why it is shaped like this:
+- **A batch reuses the single attempt.** It runs `foundry run` as a child process for each attempt, so it gets the
+  same labels, files and exit codes, and the Ctrl-C and timeout handling that are already tested. A crash or hang in
+  one attempt cannot take the others down. The batch only plans, schedules and records.
+- **Isolation by stack.** Verifiers compare the whole database with the seed, so an attempt must be the only writer
+  of its stack. A lock per stack makes that a rule, for batches and for terminal runs alike.
+- **The attempt record barely changes.** `runs/<attempt>/` keeps its files; the log's first line gains two fields
+  (`stack`, `batch`). The batch record points at attempts, and the report is built from their `attempt.json`.
+- **The same layout works on a server.** Control runs where Docker is, and everything else is containers. Phase 3
+  runs on the Mac, but nothing ties it there.
+
+Code:
+
+```
+src/foundry/stacks.py      stack up, down and ls; ports; the stack lock; the env-hash stamp
+src/foundry/batch.py       the plan, the scheduler, batch.json, resume
+src/foundry/report.py      pass rates, the attempt list, the sample
+envs/todo/compose.yaml, envs/_template/compose.yaml     shared image names; "any free port"
+envs/calendar/             the second app (D11)
+tasks/todo/002…, tasks/calendar/001…
+batches/                   one folder per batch (git-ignored, like runs/)
+.foundry/locks/            one lock file per stack (git-ignored)
+notes/notes05.md           Phase 3's notes: the platform research, task design, results, the review
+```
+
+---
+
+## 3.0 Platform line: research ✅
+
+**Goal:** know everything the harness's `platform` setting changes, so you can decide (D1) what training runs
+present before 3.7 collects attempts that count.
+
+**Background:**
+- The harness writes "You run on <OS>." into the system prompt. In the runner's container it says Linux; with
+  `--host` on the Mac, macOS.
+- You don't want trajectories tied to one machine.
+- You don't want the harness changed (no opt-out, no empty value) before everything `platform` controls is known.
+
+**Builds** (no code):
+- Every use of `platform` in the harness at the pinned commit, and what each one does. Starting points from a
+  first look:
+  - the prompt line (`lib/prompt.ts`, `PLATFORM_LABELS`);
+  - which skills are offered (`lib/tools/skills/catalog-loader.ts`, `skill-state.ts`: each skill declares its
+    platforms);
+  - how `exec` starts processes (`lib/tools/exec/runner.ts`);
+  - hardware and model-fit reads (`lib/harness.ts`, `lib/residency/`);
+  - where the SDK keeps its files (`lib/sdk-storage.ts`);
+  - and how the runner sets or records it today (`foundry/runner/attempt.ts`).
+- For each use: what it changes for today's MCP-only tasks, and what it will change for file, office and `exec`
+  tasks later.
+- Which platforms QVAC ships on, and what the student will see there.
+- The options, and what each costs. For example: keep the container's line; give the harness the student's
+  deployment platform through its existing `platform` option; vary it across attempts.
+- Written up in `notes/notes05.md` §1.
+
+**Decide first:** nothing.
+
+**Check:** the write-up accounts for every use of `platform` that a grep finds in the harness at the pin. Then
+**you** decide D1, any time before 3.7. Whatever is decided is built in 3.7, or earlier if it is small.
+
+**Result:** closed 2026-12-10. Write-up in `notes/notes05.md` §1. The harness keeps two platforms apart: the
+*declared* one (the `platform` option, default the real OS) sets only the prompt line, which skills are offered and
+their readiness checks; the *real* one (`process.platform`) drives `exec`, the command environment, the sandboxes,
+path case and hardware reads. So `exec` follows the real OS, not the option (the plan's starting list had it under
+`platform`). Foundry passes no option and offers no skills, so today the setting changes only the prompt line.
+D1: the line states the real host the attempt ran on (Linux in the container, macOS under `--host`). Nothing to
+build: this is today's behaviour. Other OSes, if ever needed, come from running on them for real.
+
+---
+
+## 3.1 Stacks ⬜
+
+**Goal:** several copies of an env run side by side, and an attempt runs on one of them with it to itself.
+
+**Builds:**
+- **Commands:**
+  - `uv run foundry stack up <env> -n N [--recreate]` starts stacks `<env>-s1` … `<env>-sN`, each its own Compose
+    project (`docker compose -p`);
+  - `foundry stack ls` lists them: env hash, running or not, busy or free, the page's URL, ports;
+  - `foundry stack down <env>` removes them and their volumes.
+- **The env's own stack stays as it is.** `todo`, from `envs/todo/.env`, is the one you watch, the gate tests use
+  and a plain `foundry run` uses. Batches never use it.
+- **Ports:** Docker picks free host ports, still on 127.0.0.1 (D3), and Foundry reads them back with `docker
+  compose port`. The env compose files take an empty port setting to mean "any free port". The control token is
+  the env's own, from `envs/<env>/.env`.
+- **Images:** built once per env hash and shared by every stack of that env (named with `image:` in the env compose
+  files), not built again for each stack.
+- **Stale stacks:** a stack records the env hash it was started from, as a Docker label.
+  - `foundry run` on a stack whose hash differs from the env code on disk is refused, with the command that
+    restarts it.
+  - On the env's own stack this is only a warning (it was never checked before).
+- **`foundry run <task> --stack <name>`:** health, reset, verify, the runner's container and the model proxy all go
+  to that stack's project and its agent network.
+- **One attempt per stack** (carried from the removed bridge hardening sheet):
+  - every `foundry run` holds a lock on its stack from the first health check to the label: a lock file in
+    `.foundry/locks/`, which the system frees when the process ends, however it ends;
+  - a second run on a busy stack is refused (exit 1);
+  - this covers the env's own stack too: two terminals can no longer run on it at once.
+- **Stop before verify** (also carried over): once the runner ends, however it ended, control removes the runner's
+  container and the model proxy by name, before the after-run health check and verify. Today the runner's
+  container is removed by name only after a timeout or Ctrl-C; any other end of the compose client (killed,
+  crashed) would leave it running, free to write after verify or into the next attempt.
+- **The log:** `attempt-start` gains `stack: {name, project, envHash}`. This is an added field, so the schema is
+  updated and `v` stays 1. `foundry show` prints it in the header.
+- **The template:** `envs/_template` gets the same compose changes and a line in its README.
+
+**Decide first:** D2, D3.
+
+**Check:**
+- Tests:
+  - stack names and projects;
+  - reading ports;
+  - the lock: a second run is refused, and the lock is freed after a crash;
+  - the stale-stack refusal;
+  - the runner and proxy removed on every exit path.
+- By hand: `foundry stack up todo -n 4`, then four `foundry run todo/001 --stack todo-sN` started at the same time.
+  Expected: four PASS, four different stacks in the logs, nothing left over in `docker ps`.
+- Measured, and written in the Result: how long a stack takes to start, and how long a reset takes.
+
+**Result:**
+
+---
+
+## 3.2 Batches ⬜
+
+**Goal:** one command runs tasks × models × K attempts over the stacks, in parallel, and keeps a record of the
+batch.
+
+**Builds:**
+- **The command:** `uv run foundry batch run --tasks <ids or patterns> --models <names> -k K [--parallel N]
+  [--timeout S] [--dry-run] [--yes]`.
+  - **The plan:** every (task, model) pair K times, rep by rep (all pairs once, then all twice, ...), so a batch
+    stopped early still covers every task.
+  - It prints the plan (attempts per task and model, stacks needed) and asks before starting, unless `--yes`.
+    `--dry-run` stops there.
+  - It starts the stacks it needs (up to `--parallel` per env) and restarts stale ones.
+  - It builds the runner image once, and every attempt uses that image, so a code change during the batch does not
+    change what runs.
+- **Each attempt is a child process:** `foundry run <task> --model M --stack S --batch <batch>:<n>`.
+  - Its terminal output goes to `batches/<batch>/console/<n>.log`.
+  - The batch prints one line per finished attempt:
+    `[ 37/180] todo/004  glm-5.3  PASS  11.2 s  todo-s2  2026-12-11T10-02-11Z_todo-004_1a2b3c`
+- **Local models** run on the host (`--host` for the child), one at a time, next to the container attempts. The
+  batch checks `node` once before it starts.
+- **Exit codes drive the batch:**
+  - 0 (PASS) and 2 (FAIL) are results.
+  - 3 (INFRA) is retried once as a new attempt (D5). Both are kept, and the first is marked as retried.
+  - 1 (could not start) means the setup is broken (Docker, a stack, the image), so the batch starts no more
+    attempts.
+- **`batches/<batch>/batch.json`:**
+  - what was asked: the command, the tasks with their hashes, the models, K, the SIMS and harness commits, the
+    image;
+  - each planned attempt: its state (pending, running, done), stack, attempt id and label;
+  - rewritten whole after every change (written to a temporary file, then renamed), so it is never half-written;
+  - `batches/` is git-ignored, like `runs/`.
+- **Stopping:**
+  - Ctrl-C once: no new attempts; the running ones finish.
+  - Ctrl-C twice: the running ones are stopped. Each child stops its runner and labels the attempt INFRA, as
+    `foundry run` does today.
+  - `foundry batch resume <batch>` runs what is left.
+- **The log:** `attempt-start` gains `batch: {id, n}`.
+
+**Decide first:** D4, D5.
+
+**Check:**
+- Tests with a fake child process:
+  - the plan's order;
+  - the retry on exit 3 and the stop on exit 1;
+  - Ctrl-C once and twice;
+  - resume;
+  - a `batch.json` that survives the batch process being killed.
+- By hand: `foundry batch run --tasks todo/001 --models glm-5.3-flash -k 8 --parallel 4`. Expected: 8 attempts on 4
+  stacks, never two on one stack at the same time (from the logs' times), and a complete `batch.json`.
+
+**Result:**
+
+---
+
+## 3.3 Report and sample ⬜
+
+**Goal:** pass rates per task × model in the terminal, and a fair way to pick attempts to read by hand.
+
+**Builds:**
+- **`uv run foundry report <batch|latest> [--json]`**, built from `batch.json` and each attempt's `attempt.json`:
+
+  ```
+  task       model          PASS FAIL INFRA  rate  median s  median tokens  tool calls
+  todo/001   glm-5.3           5    0     0   5/5     11.2         7.3K            4
+  todo/001   local             1    2     0   1/3     18.7        12.0K            6
+             FAIL reasons: unexpected: tasks 8 (×2)
+  ```
+
+  - **rate** is PASS out of PASS + FAIL, shown as a count. With 3–5 attempts a percentage claims more than it
+    knows. INFRA is counted apart and never in the rate.
+  - Under each task, the verifier's FAIL reasons with counts. This is the fastest way to tell whether a task, its
+    prompt or its verifier is wrong.
+  - Totals per model, and the batch's total tokens and time.
+  - Warnings:
+    - a task that ran under more than one task hash in the batch (its prompt or verifier changed mid-batch);
+    - attempts from a dirty tree or off the harness pin.
+- **`foundry report <batch> --list [--label L] [--task T] [--model M]`:** the attempts (id, task, model, label,
+  time), to pick ones to open with `foundry show`.
+- **`uv run foundry sample <batch> -n 20 [--seed N]`:** picks attempts for hand review (the mix of D14) and writes
+  `batches/<batch>/review.md`. It holds a table with the attempt id, task, model and label, empty columns for your
+  verdict (good, bad, unsure) and your note, and the review checklist from 3.8 at the top.
+- **The end of a batch:** `foundry batch run` prints the report when it finishes.
+
+**How to read a pass rate:**
+- **The teacher at 0/5:** the task, its prompt or its verifier is probably wrong. Read the FAIL reasons first.
+- **Every model passes, the student too:** the task teaches the student nothing.
+- **The teacher high, the student low:** this is where training data should help most.
+- **The teacher split (say 3/5):** often an ambiguous prompt. Read one PASS and one FAIL side by side.
+
+**Decide first:** nothing.
+
+**Check:**
+- Tests over recorded attempts:
+  - the counts and k/n;
+  - INFRA kept apart;
+  - mixed task hashes warned about;
+  - the sample's mix, and the same sample for the same seed.
+- The report of 3.2's batch agrees with its `attempt.json` files.
+
+**Result:**
+
+---
+
+## 3.4 To-do tasks ⬜
+
+**Goal:** about 9 new to-do tasks (todo/002 onwards), each with gates that pass, a quick batch, and your sign-off.
+
+**Builds:**
+- **A task design table** in `notes/notes05.md`: each task's skill, steps, traps and expected difficulty. It keeps
+  the set varied, not ten versions of todo/001. Appendix A is the draft.
+- **The world**, if tasks need it (D6): a bigger shared seed. todo/001's answer and gates must not change, and its
+  gates are rerun.
+- **New MCP tools**, if tasks need them (D9), each with tests and an updated `tools/list` snapshot.
+- **Verifier helpers** the tasks need, in `src/sims/verify` with tests. At least the text matcher (D7).
+- **Per task:** `task.yaml`; `task.md` (intent, traps, answer key); `verifier.py`; `gates.json` (the correct cases,
+  and a near miss for every trap).
+- **A quick batch per task** once its gates pass: glm-5.3 × 5 and glm-5.3-flash × 3.
+  - Claude reads every FAIL and at least one PASS, and writes what they show in the task's `task.md` (a *Teacher
+    runs* section).
+  - A task the teacher fails because of the task itself (an unclear prompt, a missing tool) is fixed before it
+    reaches you.
+- **Delivered in groups** of 3–4 tasks, so your sign-offs can start before all tasks are written.
+
+**Decide first:** D6–D10.
+
+**Check:**
+- `uv run pytest tests/test_task_gates.py` passes for every task, with todo/001 unchanged.
+- Every task has had its quick batch.
+- **You** sign off each verifier: the line "Signed off by the owner on <date>" in its docstring, as in todo/001.
+
+**Result:**
+
+---
+
+## 3.5 Second app ⬜
+
+**Goal:** a second env, built from `envs/_template`, so the task set spans two apps. It also tests the template
+that Phases 5 and 6 build on.
+
+**Builds** (for a calendar, D11). Claude proposes the data model and tools at the start, for you to agree:
+- **`envs/calendar/`:**
+  - Postgres: calendars, events with start and end times, attendees, location, and the activity table;
+  - the FastAPI backend;
+  - 4–6 MCP tools, for example `list_events`, `create_event`, `update_event`, `delete_event`, `find_free_time`;
+  - a page that refreshes live;
+  - the template's control door, and `verify.toml`.
+- **The world's clock with a time of day.** The runner stamps the prompt "Thursday 2026-12-03 10:00:00". A
+  calendar task such as "my next meeting" depends on the time, so the env must say the same time: `/meta/today`
+  also returns the time, and the stamp, the tools and the verifier agree on it. One time zone for the whole world.
+- **`tests/`**, following the template's checklist: backend, MCP, the infra marking, the `tools/list` snapshot,
+  control.
+- **Fixes to `envs/_template`** for whatever building this app showed was missing.
+
+**Decide first:** D11; the data model and the tools.
+
+**Check:**
+- Its tests pass.
+- `foundry stack up calendar -n 2` works.
+- A throwaway task runs end to end on glm-5.3-flash with the right verdict.
+- **You** look at the app's page during a run.
+
+**Result:**
+
+---
+
+## 3.6 Second-app tasks ⬜
+
+**Goal:** about 8 tasks on the second app, so Phase 3 has 15–20 tasks.
+
+**Builds:** the same as 3.4: the design table, then per task `task.yaml`, `task.md`, `verifier.py`, `gates.json`
+and a quick batch, delivered in groups. Calendar skills to cover, as a starting point:
+- move an event;
+- cancel events by a rule;
+- schedule into the first free slot;
+- add someone to every event that matches a rule;
+- find and fix a double booking;
+- a long task over a busy week, sized so a run must summarise at the student's window.
+
+**Decide first:** the task list. Claude drafts it in the same form as Appendix A.
+
+**Check:** as 3.4. **You** sign off each verifier.
+
+**Result:**
+
+---
+
+## 3.7 The 200-attempt batch ⬜
+
+**Goal:** 200 finished attempts, and pass rates per task × model.
+
+**Builds:**
+- **The platform line**, as decided (D1): the real host, which is the harness's default, so nothing to build.
+- **A pilot:** every task × glm-5.3-flash × 1, at `--parallel` 2, then 4, then 8 if the Mac keeps up.
+  - Measured: time per attempt, memory, Bitdeer's 429s, reset and stack start times.
+  - It sets the parallel setting for the batch, and settles D15's template database.
+- **The batch** (D12), from a committed tree (D13), after your go-ahead.
+- **Fixes the batch calls for:** a task found broken is either fixed and only its attempts run again, or dropped.
+  A verifier change goes back to you for sign-off.
+- **`notes/notes05.md`:** the pass-rate table; the run's numbers (time, tokens, INFRA count and causes); what the
+  rates say about each task.
+
+**Decide first:** D12, D13. D1 must be made.
+
+**Check:**
+- 200 attempts labelled PASS or FAIL.
+- `foundry report` gives pass rates per task × model.
+- Every INFRA attempt has a known cause.
+
+**Result:**
+
+---
+
+## 3.8 Hand review ⬜
+
+**Goal:** 20 trajectories from the batch read by you. This catches what pass rates can't: a PASS for the wrong
+reason, a FAIL that was actually right, and behaviour we don't want the student to learn.
+
+**Builds:**
+- `foundry sample <batch> -n 20` writes `batches/<batch>/review.md` (D14).
+- **You** read each one with `foundry show <attempt> --thinking`, and fill in a verdict and a note. The checklist:
+  - **PASS:** was it right for the right reasons? Not by luck, and not by a guess that the verifier cannot tell
+    apart from a right answer.
+  - **FAIL:** was it really wrong? Or is the verifier too strict, or the prompt ambiguous?
+  - **As training data:** would you want the student to copy this trajectory as it is? Look for needless calls,
+    odd retries, thinking that wanders, and claims the student could not make.
+  - **The harness:** anything off in `tool_search`, summaries, nudges, the date stamp or the platform line.
+- Claude reads the same 20 **after you**, and adds its notes next to yours, marked as Claude's. So you form your
+  view before you read Claude's.
+- **The findings** go in `notes/notes05.md`:
+  - verifier fixes (yours to approve);
+  - prompt fixes;
+  - rules for which trajectories Phase 7 should keep.
+
+**Decide first:** D14.
+
+**Check:** 20 rows in `review.md` with your verdict. Every "bad" has a follow-up: fixed, or noted for Phase 4
+or 7.
+
+**Result:**
+
+---
+
+## 3.9 Close Phase 3 ⬜
+
+**Builds:**
+- `docs/00-project-overview.md`:
+  - the words (stack, batch);
+  - the picture and "one attempt" (stacks);
+  - the tasks;
+  - what gets recorded (`batches/`);
+  - where we are, the map, the commands.
+- `docs/03-trajectory-framework-plan.md`:
+  - Phase 3 done, with what it built and what changed from the plan;
+  - the isolation principle reworded (one stack per attempt at a time);
+  - what is carried forward;
+  - a change-log line.
+- `CLAUDE.md`'s code layout: the new modules and `envs/calendar/`.
+- `notes/notes05.md` complete.
+- This file deleted.
+
+**Check:** the *Phase 3 is done when* list, all ticked.
+
+**Result:**
+
+---
+
+## Out of scope (and where it goes)
+
+- **The Foundry UI:** Phase 2.5, deferred. Phase 3 stays in the terminal.
+- **Phase 4:**
+  - a spending cap across a batch;
+  - token counts in the student's tokenizer;
+  - fuller student profiles.
+
+  Phase 3 shows each batch's token totals and keeps the per-attempt budget.
+- **Phase 5:**
+  - more apps;
+  - multi-app tasks;
+  - the task factory;
+  - closing the runner's way to the Mac's published ports, needed before the first `exec` task. Phase 3 adds no
+    `exec` task.
+- **Phase 7:** turning attempts into training examples.
+- **Not planned:** tasks answered only in words ("what is due tomorrow?"). The verifier reads the world, not the
+  answer, so they can't be checked.
+- **Running on a Linux server:** nothing in the design prevents it, but Phase 3 runs on the Mac.
+
+## Things to watch
+
+- **Your review time is the long pole.** About 17 new verifiers. Groups of 3–4, each with its gates and teacher
+  runs ready, keep each review short.
+- **The Mac's capacity.** 4 stacks are about 20 containers, plus runners and proxies. The pilot measures it, and
+  the parallel setting stays where the Mac copes.
+- **Bitdeer:**
+  - Its limit on requests at once is unknown. The runner retries a 429 twice, then the attempt is INFRA, and the
+    batch retries it once.
+  - todo/001 uses about 7K tokens per attempt. Longer tasks will use more, and the report shows the total.
+  - docs/03 puts checking the terms for training on GLM outputs in Phase 4. It is worth doing before 3.7 pays for
+    data.
+- **Editing during a batch.**
+  - Control loads verifiers fresh on every call, so editing a task while a batch runs changes verdicts mid-batch.
+    The report warns about it.
+  - A changed env makes its stacks stale, and the batch stops.
+  - Rule: don't edit tasks or envs while a batch runs.
+- **Tasks that are too alike.** The design table is there to keep the set varied.
+
+---
+
+## Appendix A: draft to-do tasks (for D10)
+
+Checked against today's seed (today is Thursday 2026-12-03). This is a draft to react to: the list, the wording
+and the answers are settled in 3.4.
+
+| # | Prompt (draft) | Skill | Right end state | Traps | Needs |
+|---|---|---|---|---|---|
+| 1 | Add "Call the plumber" to my Home list, due Friday 11 December, high priority. | create with exact fields | one new Home task, due 12-11, high | wrong list or date; editing other tasks | D7 |
+| 2 | Every overdue task: move its due date one week later than it is now. | date arithmetic per task, across lists | 1 → 12-07, 5 → 12-05, 6 → 12-08, 11 → 12-06 | 3, 7 and 13 are done; 8 is due today | |
+| 3 | Delete all my finished tasks. | delete by a rule | 3, 7 and 13 deleted | open tasks | |
+| 4 | Move the birthday gift task to my Home list. | find a task by description | 12 moved to Home | (an easy task) | |
+| 5 | Make every open task due between today and Saturday 12 December high priority. | date window | 2 and 8 high | 12 is high already; 1 is overdue; 3 is done | |
+| 6 | Remove the due date from every low-priority task in my Home list. | filter by list and priority | 8 and 9 with no due date | 10 has none already | |
+| 7 | Add three things to Errands, all due Saturday 5 December: buy stamps, collect the parcel, get a haircut. | several creates | three new Errands tasks | duplicates; wrong list | D7 |
+| 8 | The dry-cleaning ticket is 4417, not 4471: fix the note. | read a note, then edit it | 11's note says 4417 | changing the rest of the note | D7; a tool that shows notes (D9) |
+| 9 | I didn't return the library books after all: reopen that task, due Saturday 5 December. | reopen and edit | 13 open, due 12-05 | | a reopen tool (D9) |
+| 10 | A long task over a bigger Work list (to be designed), sized so a run must summarise at the student's 32K window. | many steps; summaries | | | D6; a higher `max_tool_rounds` |
+
+---
+
+## Change log
+
+| Date | Change |
+|---|---|
+| 2026-12-09 | First version, for your review: sub-phases 3.0–3.9, decisions D1–D15 with recommendations, a draft to-do task list |
+| 2026-12-10 | 3.0 closed; D1 decided (the real host). 3.7's "the platform line, as decided" needs no work |

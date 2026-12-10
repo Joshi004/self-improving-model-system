@@ -329,8 +329,8 @@ or run alongside this one is still open.
 
 ### Next for Claude
 
-- Phase 2.5, the Foundry UI: sub-phases in `docs/implementation/phase-2.5.md`, starting with 2.5.1 (the API).
-- Then zoom into Phase 3 and plan it with you.
+- Phase 3: the plan is `docs/implementation/phase-3.md` (draft). It starts with 3.0 (the platform-line research)
+  once you have read it and answered the decisions it needs first (D2–D5).
 
 ---
 

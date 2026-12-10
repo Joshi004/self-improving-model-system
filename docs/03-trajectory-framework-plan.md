@@ -173,6 +173,7 @@ hand review need a better way to read them. Zoomed in: `docs/implementation/phas
 - **Not in it:** batch views and pass rates (Phase 3), stopping a run, several runs at once.
 
 ### Phase 3: Batches ⬜
+Zoomed in: `docs/implementation/phase-3.md` (sub-phases 3.0–3.9; draft, decisions D1–D15 open).
 - **Builds:**
   - An orchestrator running N tasks × K attempts, one Compose project per attempt, in parallel with separate ports.
   - A result index and pass rates.
@@ -257,4 +258,5 @@ The connector and the remote fold moved to Phase 1.5. What is left:
 | 2026-12-09 | Phase 2 closed by you: the todo/001 verifier signed off, the reader checked by reading trajectories. Built: Foundry (control + runner), `task.yaml`, `foundry run`, the event log, runner guards, the runner container and model proxy, `foundry show`. Carried forward: host gateway (Phase 5), platform line and HTML reader (Phase 3), live or frozen web (Later). `docs/implementation/phase-2.md` deleted. Next: Phase 3 |
 | 2026-12-09 | Phase 2.5 added ahead of Phase 3: the Foundry UI (attempt list, reader, live view, runs from the UI, hand reviews), FastAPI + React/Vite. Phase 3's HTML-reader item moved into it. Zoomed-in plan in `docs/implementation/phase-2.5.md` |
 | 2026-12-09 | Phase 2.5 deferred: stay with the CLI. 2.5.1's code removed; its plan kept. Phase 3's pass rates are in the terminal and its hand review uses `foundry show`. Next: Phase 3 |
+| 2026-12-09 | Phase 3 zoomed in (draft for review): `docs/implementation/phase-3.md`. Platform research first; then stacks, batches and the report; then ~17 new tasks on the to-do app and a second app; then the 200-attempt batch and hand review. Decisions D1–D15 open |
 | 2026-12-05 | Phase 1.5 added (teacher through the harness, moved ahead of Phase 2) and built: Bitdeer connector, model log, remote fold as an opt-in harness branch. Phase 4 reduced to what is left |
