@@ -94,12 +94,20 @@ def test_every_world_loads_and_takes_new_rows(api, control, world):
 
 
 def test_the_verifier_gets_the_loaded_worlds_clock(api, control):
-    control.post("/reset", json={"world": "w001"}).raise_for_status()
+    """On a generated world (worlds/generate.py), todo/001's targets follow that world's today,
+    not w000's: the expectation comes from the world's own rows, so a regenerated w001 keeps it."""
+    reply = control.post("/reset", json={"world": "w001"}).json()
+    today = reply["now"][:10]
+    assert today != "2026-12-03"
     details = control.post("/verify", json={"task": TASK}).json()["details"]
-    assert details["today"] == "2027-03-15"
-    assert details["clock"] == "2027-03-15T18:30:00"
-    # todo/001 on w001: Water the plants (due the day before) is overdue there too
-    assert details["targets"] == [105, 106, 108]
+    assert details["today"] == today
+    assert details["clock"] == reply["now"]
+    home = api.get("/tasks", params={"list": "Home"}).json()
+    overdue_open = sorted(
+        t["id"] for t in home if not t["done"] and t["due_date"] and t["due_date"] < today
+    )
+    assert overdue_open, "w001 should have an open overdue Home task"
+    assert details["targets"] == overdue_open
 
 
 def test_reset_snapshots_every_table(api, control):

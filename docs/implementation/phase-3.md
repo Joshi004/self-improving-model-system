@@ -2,7 +2,7 @@
 
 **Status:** in progress. 3.0–3.3 closed (2026-12-10). 3.4 rebuilt into 3.4a–3.4e around worlds and a gate
 (2026-12-10, research and design in `notes/notes05.md` §2). D1–D6, D9, D10 and D16–D18 decided, D15 in part; the
-rest are open, each with a recommendation. 3.4a and 3.4b closed (2026-12-10); 3.4c next.
+rest are open, each with a recommendation. 3.4a and 3.4b closed (2026-12-10); 3.4c in progress.
 
 **What this is:** the zoomed-in plan for Phase 3 of `docs/03-trajectory-framework-plan.md`, split into sub-phases
 (3.0 to 3.9) that are built and closed one after another.
@@ -94,7 +94,7 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | 3.3 | Report and sample: pass rates per task × model; picking attempts to read | S | — | ✅ |
 | 3.4a | The to-do app grows (reopen, tags, subtasks, reminders), gets its own clock; tools frozen | M | D10, D18; look at the page | ✅ |
 | 3.4b | Worlds, the mechanics: reset and runs take a world; the stamp shows its day and time | M | — | ✅ |
-| 3.4c | Worlds, the generator: 50 worlds from reviewed word lists | M | review the word lists and a few worlds | ⬜ |
+| 3.4c | Worlds, the generator: 50 worlds from reviewed word lists | M | review the word lists and a few worlds | 🔄 |
 | 3.4d | The gate: reference and wrong solutions, `foundry gate`, batches spread over worlds | M | — (D16 decided) | ⬜ |
 | 3.4e | To-do tasks: about 9 new ones, gated over the worlds, each with a quick batch | L | D7, D8; sign off each verifier | ⬜ |
 | 3.5 | Second app, built from the template, with its worlds | L | D11, its task list; look at the app; review its word lists and worlds | ⬜ |
@@ -268,6 +268,7 @@ uv run foundry run todo/001 --stack todo-s2 --world w007   # on that stack and w
                                            # (defaults: the env's own stack, w000)
 
 uv run python envs/todo/worlds/generate.py # new: writes the worlds w001…w049
+uv run foundry reset todo --world w007     # new: load a world on a stack, to look at it
 uv run foundry gate 'todo/*'               # new: hand gates on w000, then every world; writes worlds.json
 uv run foundry gate --stale                # new: only the tasks whose worlds.json is out of date
 
@@ -834,7 +835,7 @@ world it ran on.
 
 ---
 
-## 3.4c Worlds: the generator ⬜
+## 3.4c Worlds: the generator 🔄
 
 **Goal:** 50 to-do worlds, made by code that belongs to the env, so attempts start from varied data and dates.
 
@@ -859,6 +860,12 @@ world it ran on.
 
   Situations such as "due today" or "overdue but done" come by chance, so some worlds have no trap for a given
   task, as in real use (D6).
+- **World sizes** (owner, 2026-12-10): every third world (w003, w006 … w048, 16 worlds) has 30–40 tasks, for
+  todo/011; the others 12–24. Decided now because changing the generator later rewrites the worlds and makes every
+  `worlds.json` stale.
+- **`uv run foundry reset <env> --world wNNN [--stack S]`** (owner, 2026-12-10): loads a world on a stack without
+  running a model, to look at it on the page (and later to check a gate by hand). Until now that took a curl with
+  the control token.
 - **The word lists:** written by Claude, reviewed by you. They are what the model reads in every trajectory.
 - **The worlds are committed**, not only the generator. A world changes only through a visible diff, and the env
   hash covers the files, so stacks restart when they change.
@@ -868,7 +875,54 @@ world it ran on.
 - Every world loads (3.4b's test, now over all 50).
 - **You** review the word lists and three worlds, on the page.
 
-**Result:**
+**Result:** built 2026-12-10; waiting for the owner's review of the word lists and three worlds.
+- **Built:**
+  - `envs/todo/worlds/generate.py`, which writes w001–w049 (the hand-written w001 is replaced);
+  - the word lists in `envs/todo/worlds/words/`: 38 entries per list, the named items, 30 first names;
+  - `envs/todo/tests/test_worlds.py` (no stack needed);
+  - `uv run foundry reset` (owner);
+  - each world file's header summarises it (what is overdue, due today and tomorrow, where the named items are),
+    for review and readable diffs.
+- **How it works,** decided in building (details in the generator's docstring):
+  - **Choices come from sha256,** not Python's `random`: a choice is a hash of the world's number, the part of
+    the world and a counter. So no Python version or machine changes a world. Each part (the clock, the size,
+    each list's titles, each task, each situation) has its own draws, so a rule change moves only what it
+    decides.
+  - **Word-list entries are whole tasks:** a title with the notes, tags and checklist written for it. A
+    prototype that drew tags and subtasks from separate pools gave "Fix the leaking kitchen tap" the tag
+    `meeting`.
+  - **Situations are placed where chance missed them** (`NEEDS`). If no task shows a situation a to-do task
+    needs, one task not yet claimed by an earlier situation is changed to show it, in most worlds. Chance alone
+    left 14 of 49 worlds without an open overdue Home task.
+  - **Reserved words:** birthday, gift, present, dry clean, library, ticket and plumber appear only in the named
+    items (or todo/002's new task), so a prompt naming one means one task.
+- **Changed from the plan:**
+  - **Beyond the plan:**
+    - every weekday has exactly 7 worlds (chance gave Tuesday 2);
+    - the page shows a reminder's year when it isn't the world's (worlds near New Year);
+    - `check_world` takes the env, not the task, so `foundry reset` can use it.
+  - **3.4b's test pinned to the hand-written w001** (`[105, 106, 108]`) now takes its expectation from the
+    world's rows.
+- **Coverage over the 49 worlds:** every minimum in `COVERAGE` is met.
+  - Needs: 41–48 worlds each.
+  - Traps: 21–49 worlds each.
+  - Worlds with 30+ tasks: 16.
+  - Tasks per world: 12–40, median 21.
+- **Checks:**
+  - `generate.py --check` matches all 49 files;
+  - 291 env tests (all 50 worlds load and take new rows; 182 generator tests), 695 Python and 75 runner tests
+    pass; ruff is clean outside the vendored harness;
+  - `foundry run todo/001` (glm-5.3) PASSes on w001 (16 tasks; completes 386 and 391, leaves the overdue but
+    done 389 and 393) and on w003 (31 tasks; completes 73, 74 and 81, leaves 76 and the task due today, 91).
+    The stamp shows each world's day and time.
+- **For the owner's review:**
+  - the word lists: `envs/todo/worlds/words/` (named, work, home, errands, people);
+  - three worlds, on the page with `uv run foundry reset todo --world <w>`:
+    - w001: small, Monday 14:02;
+    - w024: 38 tasks, Wednesday 08:01;
+    - w025: New Year's Eve, 18:16. Its tomorrow is 2027, which shows the year on reminders.
+- **Not done here:** the pool stack `todo-s1` is stale (the env changed) until a batch or `stack up --recreate`
+  restarts it.
 
 ---
 
@@ -889,7 +943,9 @@ worlds it fits.
     - `solution.py`'s hash;
     - a hash of `src/sims/verify`;
     - a hash of the env's parts that change verdicts: db, worlds, backend, MCP, control, `verify.toml` (not the
-      page, the README or the tests).
+      page, the README or the tests). For worlds, only the `wNNN.sql` files: not `generate.py` or `words/`,
+      or a comment edited in the generator would make every `worlds.json` stale without changing a world
+      (found in 3.4c).
 - **`src/foundry/toolbox.py`:** the solutions' MCP client, from the host through the stack's published MCP port.
   - It refuses tools outside the task's list, and takes the `todo__` prefix off as the runner's bridge does.
   - One session per solution run.
@@ -1235,3 +1291,5 @@ due date or done flag changes.
 | 2026-12-10 | 3.4a: the page redesigned at the owner's request: a top bar with the clock and New task (a dialog), a filter bar, read-only rows that open a task details panel, the activity column kept |
 | 2026-12-10 | 3.4a closed, after the owner looked at the page |
 | 2026-12-10 | 3.4b closed. Changed from the plan: `world.clock`, not `world.now` (the name was taken by `world.now(table)`); the spec's time is a `time` field beside `today`; the template's world mechanics moved here from 3.5 (owner); a world the app reports that isn't the one reset to is INFRA |
+| 2026-12-10 | 3.4c started. Owner: every third world large (30–40 tasks, for todo/011), and a `foundry reset` command to load a world without running a model |
+| 2026-12-10 | 3.4c built, waiting for the owner's review. Beyond the plan: choices from sha256 (not `random`), whole-task word-list entries, situations placed where chance missed them, every weekday 7 times, a reminder's year on the page, `check_world` takes the env. 3.4d: `worlds.json` should hash only `wNNN.sql` |

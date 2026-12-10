@@ -153,13 +153,13 @@ def check_attempt_id(attempt: str, task: Task, out_root: Path = ROOT / "runs") -
     return attempt
 
 
-def check_world(world: str, task: Task, root: Path = ROOT) -> str:
-    """A world for this task's env: a name like w007, and its file envs/<env>/worlds/<name>.sql.
+def check_world(world: str, env: str, root: Path = ROOT) -> str:
+    """A world of this env: a name like w007, and its file envs/<env>/worlds/<name>.sql.
     Else a RunnerError, before any stack is touched."""
     if not WORLD.match(world):
         raise RunnerError(f"world {world!r}: a world is named w and three digits, like w007")
-    if not (root / "envs" / task.env / "worlds" / f"{world}.sql").is_file():
-        raise RunnerError(f"world {world}: envs/{task.env}/worlds/{world}.sql does not exist")
+    if not (root / "envs" / env / "worlds" / f"{world}.sql").is_file():
+        raise RunnerError(f"world {world}: envs/{env}/worlds/{world}.sql does not exist")
     return world
 
 

@@ -1,5 +1,6 @@
 """Stacks (src/foundry/stacks.py, phase 3.1): names, the compose environment, ports read back, the
-env-code check, leftovers, the lock, and `foundry run --stack` refusing a busy or stale stack.
+env-code check, leftovers, the lock, and `foundry run --stack` refusing a busy or stale stack; and
+`foundry reset` (3.4c), which takes the same lock and makes the same checks.
 
 No Docker: its answers are recorded samples or fakes. The real check (four stacks, four runs at once)
 is done by hand, as docs/implementation/phase-3.md §3.1 says.
@@ -16,11 +17,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 
 from foundry import stacks
 from foundry.cli import main
+from foundry.control import EnvDoors
 from foundry.stacks import Stack, StackBusy, StackError, StackLock
 from foundry.task import ROOT
 
@@ -323,6 +326,88 @@ def test_run_on_a_stale_stack_is_refused_and_frees_the_lock(
 def test_run_refuses_another_envs_stack(locks: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["run", "todo/001", "--stack", "calendar-s1"]) == 1
     assert "belongs to env calendar" in capsys.readouterr().err
+
+
+# --- foundry reset ------------------------------------------------------------------------------------
+
+
+def _untouched(*_a: Any, **_kw: Any) -> Any:
+    raise AssertionError("this stack must not be checked or used")
+
+
+def _resetting_doors(seen: list[Any]) -> EnvDoors:
+    """Control's /reset, faked: it loads whatever world it is asked for."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append((request.url.path, body))
+        reply = {"status": "reset", "world": body["world"], "now": "2026-04-05T16:40:00"}
+        return httpx.Response(200, json=reply)
+
+    return EnvDoors(
+        env="todo",
+        control_url="http://control",
+        api_url="http://api",
+        mcp_url="http://mcp/mcp",
+        token="t",
+        transport=httpx.MockTransport(answer),
+    )
+
+
+def test_reset_loads_a_world_on_a_stack_and_frees_it(
+    locks: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[Any] = []
+    fake_hashes(monkeypatch, on_disk="sha256:new", running="sha256:new")
+    ports = {"frontend": 55004, "control": 55003, "backend": 55001, "mcp": 55002}
+    monkeypatch.setattr(stacks, "published_ports", lambda _stack, root=ROOT: ports)
+    monkeypatch.setattr(
+        EnvDoors, "for_stack", classmethod(lambda _cls, *_a, **_kw: _resetting_doors(seen))
+    )
+    assert main(["reset", "todo", "--stack", "todo-s1", "--world", "w007"]) == 0
+    assert seen == [("/reset", {"world": "w007"})]
+    assert capsys.readouterr().out == (
+        "todo-s1 is at world w007: Sunday 2026-04-05 16:40. Page: http://127.0.0.1:55004\n"
+    )
+    assert not stacks.is_busy(Stack("todo", "todo-s1"))
+
+
+@pytest.mark.parametrize(
+    ("world", "says"),
+    [
+        ("w1", "a world is named w and three digits"),
+        ("../w000", "a world is named w and three digits"),
+        ("w999", "envs/todo/worlds/w999.sql does not exist"),
+    ],
+)
+def test_reset_refuses_a_bad_world_before_touching_a_stack(
+    world: str,
+    says: str,
+    locks: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(stacks, "check_env_code", _untouched)
+    assert main(["reset", "todo", "--stack", "todo-s1", "--world", world]) == 1
+    assert says in capsys.readouterr().err
+
+
+def test_reset_on_a_busy_stack_is_refused(
+    locks: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(stacks, "check_env_code", _untouched)
+    with StackLock(Stack("todo", "todo-s1")):
+        assert main(["reset", "todo", "--stack", "todo-s1", "--world", "w007"]) == 4
+    assert "todo-s1 is busy" in capsys.readouterr().err
+
+
+def test_reset_refuses_a_stale_stack_and_frees_it(
+    locks: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_hashes(monkeypatch, on_disk="sha256:new", running="sha256:old")
+    assert main(["reset", "todo", "--stack", "todo-s1", "--world", "w007"]) == 1
+    assert "uv run foundry stack up todo -n 1" in capsys.readouterr().err
+    assert not stacks.is_busy(Stack("todo", "todo-s1"))
 
 
 # --- the compose files --------------------------------------------------------------------------------

@@ -63,7 +63,7 @@ export function TaskRow({ task, today, showList, lit, onOpen }: Props) {
           {task.remind_at && (
             <span className="inline-flex items-center gap-1">
               <BellIcon width={13} height={13} className="text-gray-400" />
-              {dayTime(task.remind_at)}
+              {dayTime(task.remind_at, today)}
             </span>
           )}
           {task.subtasks.length > 0 && (

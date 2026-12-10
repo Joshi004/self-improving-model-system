@@ -1,0 +1,116 @@
+# Ordinary tasks of the Work list, for envs/todo/worlds/generate.py. Reviewed by the owner (3.4c).
+#
+# Each entry is one whole task: a title, the notes it may have (one is picked, or none), the tags that fit
+# it (some or all are used, or none), and a checklist (2-4 steps from the top are used, when it gets one).
+# A world draws its dates, done, priority and reminder. {name} is one person per task, from people.yaml.
+# Not here: the named items (named.yaml) and their words, and the tag "urgent": see RESERVED and URGENT
+# in generate.py.
+
+- title: Send the monthly report to finance
+  notes: ["Numbers are in the shared sheet.", "Use the new template this time."]
+  tags: [finance, writing]
+  subtasks: [Collect the numbers, Draft the summary, "Ask {name} to check the totals"]
+- title: Prepare slides for the team sync
+  notes: ["Keep it to ten slides."]
+  tags: [meeting]
+  subtasks: [Collect last week's numbers, Draft the outline, Rehearse once]
+- title: "Review {name}'s pull request"
+  notes: ["Focus on the error handling."]
+  tags: [review]
+  subtasks: [Read the description, Run the tests locally, Leave comments]
+- title: Update the team wiki
+  notes: ["The onboarding page is out of date."]
+  tags: [writing]
+  subtasks: [List the outdated pages, Rewrite the onboarding page, "Ask {name} to review it"]
+- title: Book a room for the offsite
+  notes: ["Twelve people, with a projector."]
+  tags: [planning]
+  subtasks: ["Check the dates with {name}", Compare two venues, Confirm the booking]
+- title: "Reply to {name} about the budget"
+  notes: ["They need an answer before the board meeting."]
+  tags: [email, finance]
+- title: Write the release notes
+  tags: [writing]
+  subtasks: [List the merged changes, Draft the notes, "Ask {name} to proofread"]
+- title: Plan next sprint
+  tags: [planning, meeting]
+  subtasks: [Groom the backlog, Estimate the top stories, Share the plan]
+- title: Submit the expense claim
+  notes: ["Receipts are in the blue folder."]
+  tags: [finance, admin]
+  subtasks: [Scan the receipts, Fill in the form, "Get {name}'s approval"]
+- title: "Call {name} about the contract"
+  notes: ["Ask about the renewal date."]
+  tags: [phone]
+- title: "Schedule a one-to-one with {name}"
+  tags: [meeting]
+- title: Interview the backend candidate
+  notes: ["CV is in the hiring folder."]
+  tags: [hiring]
+  subtasks: [Read the CV, Prepare the questions, Write up the feedback]
+- title: "Write feedback for {name}'s probation review"
+  tags: [hiring, writing]
+- title: Book flights for the conference
+  notes: ["Arrive the evening before."]
+  tags: [travel]
+  subtasks: [Check the conference dates, Compare prices, Book the hotel]
+- title: Renew the software licences
+  tags: [admin, finance]
+- title: Clear the shared inbox
+  tags: [email]
+- title: Update the project roadmap
+  tags: [planning, writing]
+- title: Prepare the quarterly budget
+  tags: [finance, planning]
+  subtasks: [Collect the team's requests, Draft the spreadsheet, "Review it with {name}"]
+- title: Send the meeting notes to the team
+  tags: [meeting, email]
+- title: Fix the broken build
+  notes: ["It fails on the integration tests only."]
+  tags: [review]
+  subtasks: [Find the failing test, Fix it, Rerun the pipeline]
+- title: Archive old project files
+  tags: [admin]
+- title: Order a new laptop charger
+  tags: [admin]
+- title: Draft the job description for the new hire
+  tags: [hiring, writing]
+  subtasks: [List the responsibilities, Agree the salary band, "Send it to {name} in HR"]
+- title: Prepare the demo for the client
+  tags: [meeting]
+  subtasks: [Set up the test account, Write the script, Do a dry run]
+- title: Answer the security questionnaire
+  tags: [admin, writing]
+- title: Check last month's server costs
+  tags: [finance]
+- title: Organise the team lunch
+  notes: ["Ask about dietary needs."]
+  tags: [planning]
+  subtasks: [Pick a date, Book a table, Send the invite]
+- title: "Set up {name}'s accounts for their first day"
+  tags: [admin]
+  subtasks: [Create the email account, Give access to the chat, Order the laptop]
+- title: Write the incident report
+  notes: ["Timeline first, then the causes."]
+  tags: [writing]
+- title: Share the results at the all-hands
+  tags: [meeting]
+- title: "Ask {name} for the sales figures"
+  tags: [email]
+- title: Sign the NDA from the agency
+  tags: [admin]
+- title: Plan the training session
+  tags: [planning]
+  subtasks: [Pick the topics, Book a room, Send the invite]
+- title: Review the vendor proposal
+  notes: ["Compare it with last year's price."]
+  tags: [review, finance]
+- title: Update my out-of-office message
+  tags: [email]
+- title: Prepare questions for the board meeting
+  tags: [meeting]
+- title: Back up the design files
+  tags: [admin]
+- title: Call the recruitment agency
+  notes: ["Ask how many candidates they have for the role."]
+  tags: [hiring, phone]

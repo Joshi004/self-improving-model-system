@@ -1,0 +1,97 @@
+# Ordinary tasks of the Home list, for envs/todo/worlds/generate.py. Reviewed by the owner (3.4c).
+# The format is explained in work.yaml.
+
+- title: Pay the electricity bill
+  notes: ["Account number is on the last bill."]
+  tags: [bills]
+- title: Fix the leaking kitchen tap
+  notes: ["Washer size 1/2 inch."]
+  tags: [repair]
+  subtasks: [Buy a new washer, Turn off the water, Replace the washer]
+- title: Replace the smoke alarm battery
+  tags: [safety]
+  subtasks: [Buy 9V batteries, Test the alarm]
+- title: Water the plants
+  tags: [garden]
+- title: Book the chimney sweep
+  tags: [phone, repair]
+- title: Sort the winter clothes
+  tags: [cleaning]
+  subtasks: [Wash the jumpers, Pack away the summer clothes, Take old coats to the charity shop]
+- title: Defrost the freezer
+  tags: [cleaning]
+- title: Clean the gutters
+  tags: [repair]
+- title: Take the bins out
+- title: Pay the water bill
+  tags: [bills]
+- title: Oil the squeaky door
+  tags: [repair]
+- title: Mow the lawn
+  tags: [garden]
+- title: Book the boiler service
+  notes: ["The engineer needs access to the loft."]
+  tags: [repair, phone, safety]
+- title: Clean the oven
+  tags: [cleaning]
+- title: Paint the bathroom ceiling
+  tags: [repair]
+  subtasks: [Buy the paint, Cover the floor, Paint the first coat, Paint the second coat]
+- title: Sign the school trip form
+  notes: ["It goes back with a small payment."]
+  tags: [kids]
+- title: Book the cat's vet appointment
+  notes: ["Vaccinations are due."]
+  tags: [pets, phone]
+- title: Plan meals for the week
+  tags: [cooking]
+  subtasks: [Check what's in the fridge, Write the meal plan, Make the shopping list]
+- title: Pay the council tax
+  tags: [bills]
+- title: Fix the wobbly table leg
+  tags: [repair]
+- title: Clean the windows
+  tags: [cleaning]
+- title: Set up the new router
+  notes: ["The password is on the back of the box."]
+  tags: [admin]
+  subtasks: [Unpack the router, Connect it, Change the Wi-Fi password]
+- title: Hang the picture in the hall
+  tags: [repair]
+- title: Renew the home insurance
+  tags: [bills, finance]
+  subtasks: [Get three quotes, Compare prices, Switch if cheaper]
+- title: Clear out the garage
+  tags: [cleaning]
+  subtasks: [Sort what to keep, Book a skip, Take the rest to the tip]
+- title: Plant the spring bulbs
+  tags: [garden]
+- title: Descale the kettle
+  tags: [cleaning]
+- title: "Help {name} with homework"
+  notes: ["Maths, chapter four."]
+  tags: [kids]
+- title: Bleed the radiators
+  tags: [repair]
+- title: "Pay {name} back for the concert"
+  notes: ["Forty for the two of us."]
+  tags: [finance]
+- title: Update the household budget
+  tags: [finance]
+  subtasks: [Download the bank statement, Sort the spending, Set next month's limits]
+- title: Change the bed sheets
+  tags: [cleaning]
+- title: "Call {name} about the broken fence"
+  notes: ["The panel by the shed blew down."]
+  tags: [phone, repair]
+- title: Fix the dripping shower
+  tags: [repair]
+  subtasks: [Find the model number, Order the cartridge, Fit the cartridge]
+- title: Cut the hedge
+  tags: [garden]
+- title: Tidy the kids' toys
+  tags: [kids, cleaning]
+- title: Book the window cleaner
+  tags: [phone, cleaning]
+- title: Test the carbon monoxide alarm
+  tags: [safety]

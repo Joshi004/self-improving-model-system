@@ -1,0 +1,93 @@
+# Ordinary tasks of the Errands list, for envs/todo/worlds/generate.py. Reviewed by the owner (3.4c).
+# The format is explained in work.yaml.
+
+- title: Get passport photos
+  notes: ["Plain background, no glasses."]
+  subtasks: [Find a photo booth, Bring the old passport]
+- title: Renew the car insurance
+  tags: [car, bills]
+  subtasks: [Get three quotes, Compare prices]
+- title: Pick up the repaired bike
+  notes: ["The shop closes at six."]
+- title: "Post the parcel to {name}"
+  notes: ["The address is in my messages."]
+  tags: [post]
+  subtasks: [Pack the box, Print the label, Keep the receipt]
+- title: Buy printer ink
+  notes: ["Black and colour."]
+  tags: [shopping]
+  subtasks: [Check the printer model, Compare prices]
+- title: Get the car washed
+  tags: [car]
+- title: Drop off the old batteries for recycling
+- title: Collect the prescription
+  tags: [health]
+  subtasks: [Call the surgery, Pick it up at the pharmacy]
+- title: Buy groceries for the week
+  notes: ["Milk, bread, eggs, coffee."]
+  tags: [shopping]
+  subtasks: [Check the fridge, Write the list, Bring the shopping bags]
+- title: Take the car for its service
+  notes: ["Ask them to check the brakes."]
+  tags: [car]
+  subtasks: [Book the garage, Drop the car off, Pick it up]
+- title: Return the jacket to the shop
+  notes: ["The receipt is in the drawer."]
+  tags: [shopping]
+  subtasks: [Find the receipt, Pack the jacket, Take it to the shop]
+- title: Get a spare key cut
+- title: Pay in the cheque at the bank
+  tags: [bank]
+- title: "Buy a thank-you card for {name}"
+  tags: [shopping]
+- title: "Pick up {name} from the station"
+  notes: ["The train gets in at quarter past."]
+- title: Book a dentist appointment
+  tags: [health, phone]
+  subtasks: [Check the calendar, Call the practice]
+- title: Buy new running shoes
+  tags: [shopping]
+- title: Fill up the car with petrol
+  tags: [car]
+- title: Drop off the donations at the charity shop
+  subtasks: [Sort the clothes, Bag them up, Drop them off]
+- title: Buy paint for the spare room
+  notes: ["The colour code is on the old tin."]
+  tags: [shopping]
+- title: Get the watch battery replaced
+- title: Collect the parcel from the post office
+  notes: ["Bring ID and the card they left."]
+  tags: [post]
+- title: Renew the parking permit
+  tags: [car, bills]
+  subtasks: [Find the car registration, Fill in the form online, Pay the fee]
+- title: Buy dog food
+  tags: [pets, shopping]
+- title: Get a haircut
+- title: Take the recycling to the tip
+- title: Order new glasses
+  notes: ["The prescription is from last March."]
+  tags: [health, shopping]
+  subtasks: [Book an eye test, Choose the frames, Collect the glasses]
+- title: Buy stamps
+  tags: [post]
+- title: Pick up the printed photos
+- title: Get the bike puncture fixed
+  tags: [repair]
+- title: "Buy school shoes for {name}"
+  tags: [kids, shopping]
+  subtasks: ["Measure {name}'s feet", Go to the shoe shop]
+- title: "Return the borrowed drill to {name}"
+- title: Send the signed lease to the landlord
+  tags: [post]
+- title: Change money for the trip
+  tags: [bank, travel]
+  subtasks: [Check the rate, Order it online, Collect it at the counter]
+- title: Book the car's MOT
+  tags: [car, phone]
+- title: Pick up the bread order from the bakery
+  tags: [shopping]
+- title: Buy batteries for the remote
+  tags: [shopping]
+- title: Take the boots to be resoled
+  tags: [repair]

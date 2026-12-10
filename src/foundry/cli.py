@@ -4,6 +4,7 @@
     uv run foundry build                                               # the runner image
     uv run foundry show <attempt|latest> [--raw] [--thinking] [--setup]  # read one attempt
     uv run foundry stack up <env> -n N [--recreate] | ls [<env>] | down <env>   # copies of an env
+    uv run foundry reset <env> [--world wNNN] [--stack NAME]           # load a world, to look at it
     uv run foundry batch run --tasks <ids|patterns> --models <names> -k K [--parallel N] ...
     uv run foundry batch resume <batch|latest>                         # many attempts, in parallel
     uv run foundry report <batch|latest> [--json | --list ...]         # pass rates per task × model
@@ -21,6 +22,11 @@ It uses the env's own stack, or with `--stack todo-s2` one of the copies `stack 
 (src/foundry/stacks.py). It holds the stack's lock from its first health check to its label, so a
 second run on the same stack is refused, and it removes the runner's container before verify however
 the runner ended. SIGTERM is handled like Ctrl-C, so the runner is removed then too.
+
+`reset` loads a world on a stack (the env's own, or `--stack`) and runs nothing, so a person can
+look at the world on the env's page. It takes the stack's lock only while it resets: 0 when the world
+is loaded, 1 when it could not be (an unknown world, a stale or stopped stack), 4 when a run holds the
+stack.
 
 `batch` runs tasks × models × K attempts over a pool of stacks, each attempt a `foundry run` child
 process, and records them in batches/<batch>/ (src/foundry/batch.py). It names each child's attempt
@@ -45,6 +51,7 @@ import signal
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 from foundry import batch, container, report, show, stacks, trajectory
@@ -91,7 +98,7 @@ def _run(args: argparse.Namespace) -> int:
             raise RunnerError("--image names the runner's container image: not with --host")
         in_batch = batch.parse_ref(args.batch) if args.batch else None
         given_id = check_attempt_id(args.attempt_id, task) if args.attempt_id else None
-        world = check_world(args.world, task)
+        world = check_world(args.world, task.env)
         stack = (
             stacks.parse_stack(args.stack, task.env) if args.stack else stacks.own_stack(task.env)
         )
@@ -158,6 +165,43 @@ def _stack(args: argparse.Namespace) -> int:
     except stacks.StackError as err:
         print(f"foundry stack {args.action}: {err}", file=sys.stderr)
         return 1
+
+
+def _reset(args: argparse.Namespace) -> int:
+    lock: stacks.StackLock | None = None
+    try:
+        world = check_world(args.world, args.env)
+        stack = (
+            stacks.parse_stack(args.stack, args.env) if args.stack else stacks.own_stack(args.env)
+        )
+        lock = stacks.StackLock(stack).acquire()
+        stacks.check_env_code(stack, say=lambda line: print(line, flush=True))
+        ports = _ports_or_none(stack)
+        if stack.own:
+            doors = EnvDoors.from_env(args.env)
+        else:
+            doors = EnvDoors.for_stack(args.env, stack.name, ports or {})
+        now = datetime.fromisoformat(doors.reset(world)["now"])
+    except stacks.StackBusy as err:
+        print(f"foundry reset: {err}", file=sys.stderr)
+        return stacks.BUSY_EXIT
+    except (ControlError, RunnerError, stacks.StackError, ValueError, KeyError) as err:
+        print(f"foundry reset: {err}", file=sys.stderr)
+        return 1
+    finally:
+        if lock is not None:
+            lock.release()
+    page = stacks.page_url(ports) if ports else "-"
+    print(f"{stack.name} is at world {world}: {now:%A %Y-%m-%d %H:%M}. Page: {page}")
+    return 0
+
+
+def _ports_or_none(stack: stacks.Stack) -> dict[str, int] | None:
+    """The stack's published ports, for its page; None when docker can't say (the reset decides)."""
+    try:
+        return stacks.published_ports(stack)
+    except stacks.StackError:
+        return None
 
 
 def _batch(args: argparse.Namespace) -> int:
@@ -333,6 +377,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     down.add_argument("env", help="the env, for example todo")
     down.set_defaults(handler=_stack)
+
+    reset = commands.add_parser(
+        "reset",
+        help="load a world on a stack, to look at it on the page; runs nothing",
+        description=(
+            "Reset a stack to a world and run nothing. Exit code: 0 loaded, 1 not loaded, "
+            "4 stack busy."
+        ),
+    )
+    reset.add_argument("env", help="the env, for example todo")
+    reset.add_argument(
+        "--world",
+        default=DEFAULT_WORLD,
+        metavar="NAME",
+        help=f"the world, envs/<env>/worlds/NAME.sql (default {DEFAULT_WORLD})",
+    )
+    reset.add_argument(
+        "--stack",
+        metavar="NAME",
+        help="this copy of the env, for example todo-s2 (default: the env's own stack)",
+    )
+    reset.set_defaults(handler=_reset)
 
     batches = commands.add_parser(
         "batch",

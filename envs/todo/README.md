@@ -31,7 +31,26 @@ container (`foundry/runner/compose.yaml`), so the agent reaches the app only thr
 
 A world is one start state: every row a reset loads, with its own date and time. Each is a file,
 `worlds/wNNN.sql`, that fills every table and ends by moving the id sequences past its rows (`setval`).
-`w000` is hand-written (today's seed).
+`w000` is hand-written (today's seed). `w001`–`w049` are generated, and committed:
+
+```bash
+uv run python envs/todo/worlds/generate.py           # writes w001-w049, prints what they hold for each task
+uv run python envs/todo/worlds/generate.py --check   # writes nothing; exit 1 if a file would change
+uv run foundry reset todo --world w007               # load one on the env's own stack, to look at it
+```
+
+- **Never edit a generated world by hand.** Change `worlds/generate.py` or the word lists in `worlds/words/`
+  (reviewed by the owner) and run it again. `tests/test_worlds.py` checks that every file is what the
+  generator writes, byte for byte, and needs no stack.
+- **What varies per world:** the date (2026–2027, each weekday 7 times) and time (07:00–21:00), ids, how many
+  tasks each list has (12–24; 30–40 in every third world), titles, notes, due dates (from the world's today),
+  done, priority, tags, subtasks and reminders. The lists stay Work, Home and Errands.
+- **What the to-do tasks need is placed on purpose** in most worlds (the birthday gift, the dry-cleaning ticket,
+  the library books, overdue tasks in several lists, ...); traps such as "due today" or "overdue but done" are
+  left partly to chance, as in real use. The generator prints the count of each over the 49 worlds, and
+  `tests/test_worlds.py` holds the minimums.
+- **The same everywhere:** every choice is a sha256 of the world's number and what is being chosen, not Python's
+  `random`, so no Python version or machine changes a world. How it works: `worlds/generate.py`'s docstring.
 
 - **`sims_world`:** the world's name and its local date and time (`now`), one row. It is the world's only clock:
   `/meta/today` returns `{today, now, world}` from it, Foundry stamps the model's turn with it, and control hands
@@ -65,8 +84,9 @@ offers the model only the tools its `task.yaml` allows; the runner's bridge drop
 ## Working with it
 
 - **Reset:** `POST /reset` loads w000, and `POST /reset {"world": "w001"}` another world (under a second; the reply
-  names the world and its `now`). `docker compose down -v && docker compose up -d` rebuilds the database from
-  scratch, as w000.
+  names the world and its `now`). From `SIMS/`, `uv run foundry reset todo --world w001` does the same without the
+  token, on the env's own stack or with `--stack todo-s2` a copy, and prints the world's clock and the page.
+  `docker compose down -v && docker compose up -d` rebuilds the database from scratch, as w000.
 - **Inspect the MCP door by hand:** `npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL `http://localhost:8100/mcp`.
 - **Run an agent on it:** `uv run foundry run todo/001 [--world w001]` from `SIMS/`: the runner in its container on the agent
   network, or with `--host` on this machine (the runner's bridge is `foundry/runner/bridge.ts`; see `docs/00` §4). Each attempt ends `PASS`, `FAIL` or `INFRA` (exit 0 / 2 / 3) and

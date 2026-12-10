@@ -17,10 +17,11 @@ export function shortDate(iso: string, today?: string): string {
   return `${d} ${MONTHS[m - 1]}${year}`
 }
 
-// "Fri 4 Dec 17:00"
-export function dayTime(iso: string): string {
-  const { m, d, weekday } = parts(iso)
-  return `${DAYS[weekday]} ${d} ${MONTHS[m - 1]} ${iso.slice(11, 16)}`
+// "Fri 4 Dec 17:00", with the year when it isn't the world's year ("Sat 1 Jan 2028 09:00")
+export function dayTime(iso: string, today?: string): string {
+  const { y, m, d, weekday } = parts(iso)
+  const year = today && Number(today.slice(0, 4)) !== y ? ` ${y}` : ''
+  return `${DAYS[weekday]} ${d} ${MONTHS[m - 1]}${year} ${iso.slice(11, 16)}`
 }
 
 // "Thursday 3 December 2026 · 10:00"

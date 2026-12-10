@@ -1,0 +1,38 @@
+# The items the to-do prompts name (docs/implementation/phase-3.md, Appendix A), for
+# envs/todo/worlds/generate.py. Reviewed by the owner (3.4c).
+#
+# Each is in about 9 worlds in 10, at most once per world. Their words are in no other word list
+# (RESERVED in generate.py), so a prompt that says "the birthday gift task" means exactly one task.
+# lists: where it may be, with weights. The generator fixes what each prompt relies on (see named_items).
+
+birthday_gift:  # todo/005 moves it to Home and adds the subtask "Wrap it": so never in Home, no wrapping here
+  lists: {Work: 1, Errands: 1}
+  titles:
+    - "Buy birthday gift for {name}"
+    - "Get a birthday present for {name}"
+    - "Find a gift for {name}'s birthday"
+    - "Pick up a birthday gift for {name}"
+  notes: ["Budget 50.", "Something for the garden?", "{name} mentioned a new cookbook.", "Split the cost with the team."]
+  tags: [shopping]
+  subtasks: [Ask around for ideas, Order it online, Get a card]
+
+dry_cleaning:  # todo/007 fixes the ticket number in its note: the generator writes "Ticket NNNN. " and one of tails
+  lists: {Errands: 3, Home: 1}
+  titles:
+    - Pick up dry cleaning
+    - Collect the dry cleaning
+    - Get the dry cleaning back
+  tails:
+    - Two shirts and a coat.
+    - One suit, the grey one.
+    - The blue dress and a scarf.
+    - Three shirts. Paid already.
+    - Winter coat, ready after 4pm.
+
+library_books:  # todo/008 reopens it: always done, usually with its checklist done too
+  lists: {Errands: 3, Home: 2}
+  titles:
+    - Return library books
+    - Take the library books back
+    - Return the books to the library
+  subtasks: [Find the library card, Collect the books from the kids' room, Check nothing is left in the car]
