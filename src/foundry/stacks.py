@@ -44,6 +44,8 @@ from foundry.provenance import env_hash
 from foundry.task import ROOT
 
 LOCK_DIR = Path(".foundry") / "locks"
+# `foundry run`'s exit code when its stack is busy: nothing was touched (a batch tells it from 1)
+BUSY_EXIT = 4
 HASH_LABEL = "sims.env-hash"
 # each env service's port inside its container (envs/_template/compose.yaml), and its setting's name
 SERVICE_PORTS = {"frontend": 80, "backend": 8080, "mcp": 8000, "control": 9000}

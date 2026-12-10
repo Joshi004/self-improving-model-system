@@ -124,6 +124,9 @@ class _Out:
         stack = sm.get("stack")
         if isinstance(stack, dict):  # since 3.1
             self.field("stack", _stack_line(stack, sm.get("envHash"), self.s))
+        batch = sm.get("batch")
+        if isinstance(batch, dict):  # since 3.2
+            self.field("batch", f"{batch.get('id')}  #{batch.get('n')}")
         took = sm.get("durationMs")
         took_text = f", took {took / 1000:.1f} s" if isinstance(took, int) else ""
         self.field("started", f"{sm.get('startedAt')}{took_text}")

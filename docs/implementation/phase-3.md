@@ -79,7 +79,7 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 |---|---|---|---|---|
 | 3.0 | Platform line: research what the harness's `platform` setting controls | S | decide D1 (any time before 3.7) | ✅ |
 | 3.1 | Stacks: several copies of an env; `foundry run --stack`; one attempt per stack | M | D2, D3 | ✅ |
-| 3.2 | Batches: `foundry batch run`, parallel attempts, the batch record, retry, resume | M | D4, D5 | ⬜ |
+| 3.2 | Batches: `foundry batch run`, parallel attempts, the batch record, retry, resume | M | D4, D5 | ✅ |
 | 3.3 | Report and sample: pass rates per task × model; picking attempts to read | S | — | ⬜ |
 | 3.4 | To-do tasks: about 9 new ones, each checked with a quick batch | L | D6–D10; sign off each verifier | ⬜ |
 | 3.5 | Second app, built from the template | L | D11; look at the app | ⬜ |
@@ -110,8 +110,8 @@ Size is relative: S small, M medium, L large. The L ones are large mostly becaus
 | D1 | What training runs say in the harness's "You run on <OS>." line (and whatever else `platform` controls) | 3.7 | Decide after 3.0's write-up | The real host the attempt ran on; harness default kept (2026-12-10) |
 | D2 | Reuse a pool of stacks (reset between attempts), or start a fresh stack for every attempt | 3.1 | Reuse | Reuse a pool (2026-12-10) |
 | D3 | Stack ports: Docker picks free ones, or fixed ports per stack | 3.1 | Docker picks | Docker picks, on 127.0.0.1 (2026-12-10) |
-| D4 | How many attempts run at once by default | 3.2 | 4, then set from the 3.7 pilot | — |
-| D5 | What a batch does with an INFRA attempt | 3.2 | Retry once; keep both | — |
+| D4 | How many attempts run at once by default | 3.2 | 4, then set from the 3.7 pilot | 4, counted over all envs together (`--parallel` is the total); the pilot sets it (2026-12-10) |
+| D5 | What a batch does with an INFRA attempt | 3.2 | Retry once; keep both | Retry once; keep both (2026-12-10) |
 | D6 | The to-do world: grow the one shared seed, or give tasks their own seeds | 3.4 | Grow the shared seed | — |
 | D7 | How verifiers match text the model writes (a new task's title, an edited note) | 3.4 | Exact after normalising case, spaces and a trailing full stop | — |
 | D8 | Tasks whose right answer is to change nothing (an impossible request) | 3.4 | Leave them out of Phase 3 | — |
@@ -396,7 +396,7 @@ build: this is today's behaviour. Other OSes, if ever needed, come from running 
 
 ---
 
-## 3.2 Batches ⬜
+## 3.2 Batches ✅
 
 **Goal:** one command runs tasks × models × K attempts over the stacks, in parallel, and keeps a record of the
 batch.
@@ -408,7 +408,8 @@ batch.
     stopped early still covers every task.
   - It prints the plan (attempts per task and model, stacks needed) and asks before starting, unless `--yes`.
     `--dry-run` stops there.
-  - It starts the stacks it needs (up to `--parallel` per env) and restarts stale ones.
+  - `--parallel` is the number of attempts at once, counted over every env (D4). It starts the stacks it needs
+    (per env, up to `--parallel`, never more than that env's share of the plan) and restarts stale ones.
   - It builds the runner image once, and every attempt uses that image, so a code change during the batch does not
     change what runs.
 - **Each attempt is a child process:** `foundry run <task> --model M --stack S --batch <batch>:<n>`.
@@ -447,7 +448,43 @@ batch.
 - By hand: `foundry batch run --tasks todo/001 --models glm-5.3-flash -k 8 --parallel 4`. Expected: 8 attempts on 4
   stacks, never two on one stack at the same time (from the logs' times), and a complete `batch.json`.
 
-**Result:**
+**Result:** closed 2026-12-10.
+- **Built:**
+  - `src/foundry/batch.py`: the plan, `batches/<batch>/batch.json`, the scheduler, resume;
+  - `foundry batch run` and `foundry batch resume <batch|latest>`;
+  - for batches, `foundry run` gains `--batch <batch>:<n>`, `--attempt-id` and `--image`;
+  - `batch: {id, n}` in the log header, the summary and `foundry show`.
+- **Changes from the plan:**
+  - `--parallel` counts attempts over every env together (D4). There is one K per batch (owner): a quick batch is
+    two commands.
+  - The batch names each attempt's id before it starts the child, so it always knows which `runs/` folder belongs
+    to which entry, and resume can tell a finished attempt from a lost one.
+  - The child gets the batch's runner image with `--image`. It never builds one, and refuses a missing one.
+    Local-model attempts run on the host, on the code on disk, so the rule of no edits during a batch covers them.
+  - A busy stack now makes `foundry run` exit 4, not 1, so a batch tells "another run took this stack" from "the
+    setup is broken". The batch also skips a stack someone else holds before starting a child there, and an
+    entry whose child found its stack busy waits for another.
+  - Children run in their own sessions, so the terminal's Ctrl-C reaches only the batch. Ctrl-C a third time kills
+    the children; a killed run's containers are removed by the next run on its stack (3.1).
+  - Attempts stopped by Ctrl-C twice get a new pending entry that does not use up the D5 retry. A child still
+    running 5 minutes past its own timeout is stopped, then killed; an attempt that leaves no `attempt.json` is
+    "lost" and handled like INFRA.
+  - `batch.lock` keeps two processes off one batch. A child that outlives a killed batch is watched by its pid on
+    resume (after checking the pid is still that attempt's `foundry run`), not run again.
+  - At the end the batch prints totals by label; the report is 3.3's.
+- **Check:**
+  - 381 Python tests pass (31 new in `tests/test_batch.py`, over a fake `foundry run` in `tests/fixtures/`), and
+    the runner's 74.
+  - By hand, the batch above: 8 PASS on `todo-s1`…`todo-s4`, two per stack and never overlapping (from
+    `batch.json`'s times), every log with its batch, stack and the batch's image, and nothing left in `docker ps`.
+  - SIGINT twice to a running batch: exit 130, the two running attempts INFRA ("runner stopped by Ctrl-C"), no
+    runner left; `batch resume latest` then ran the 4 entries left: 4 PASS.
+  - `kill -9` of a running batch: `batch.json` whole, its two children ran on; resume watched them to the end
+    (2 PASS) and ran nothing twice.
+- **Measured** on the Mac: setup before the first attempt took 21 s (runner image present, env images 4.2 s
+  cached, four stacks started one after another at about 4 s each); the batch adds about 0.5 s per attempt
+  (the child process and its checks). An attempt at todo/001 on flash took 8–10 s, so 8 at `--parallel 4` took
+  20 s after setup.
 
 ---
 
@@ -731,3 +768,4 @@ and the answers are settled in 3.4.
 | 2026-12-09 | First version, for your review: sub-phases 3.0–3.9, decisions D1–D15 with recommendations, a draft to-do task list |
 | 2026-12-10 | 3.0 closed; D1 decided (the real host). 3.7's "the platform line, as decided" needs no work |
 | 2026-12-10 | D2 (reuse a pool) and D3 (Docker picks ports) decided; 3.1 closed. Added beyond the plan: SIGTERM handled as Ctrl-C, and a sweep of leftover runner containers before each attempt (a SIGKILLed run frees the lock but not its containers) |
+| 2026-12-10 | D4 (`--parallel` 4, counted over every env) and D5 (retry INFRA once) decided; one K per batch. 3.2 closed. `foundry run` gains `--batch`, `--attempt-id` and `--image`, and a busy stack now exits 4 (3.1 had it at 1) |

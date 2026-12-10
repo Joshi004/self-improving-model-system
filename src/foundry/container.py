@@ -2,6 +2,7 @@
 
     image_tag()        sims-foundry-runner:<harness commit>-<runner code hash>[-d<harness changes>]
     ensure_image(tag)  the image's id, built first when no image has the tag
+    use_image(tag)     the image's id, never built (`foundry run --image`, as a batch runs it)
     preflight(env)     Docker answers and the env's mcp is on its agent network (else: refused, exit 1)
     ContainerRunner    a StartRunner (src/foundry/attempt.py): `docker compose run` of the runner,
                        after the attempt's model proxy for a remote model
@@ -128,6 +129,15 @@ def ensure_image(tag: str | None = None, root: Path = ROOT, say=print) -> Image:
         found = image_id(tag)
         if found is None:
             raise RunnerError(f"the runner image {tag} was built but cannot be found")
+    return Image(tag, found)
+
+
+def use_image(tag: str) -> Image:
+    """An image that exists already, never built: the one a batch built once for all its attempts
+    (src/foundry/batch.py), so a code change during the batch does not change what runs."""
+    found = image_id(tag)
+    if found is None:
+        raise RunnerError(f"no runner image {tag} (it is built by the batch, or by `foundry build`)")
     return Image(tag, found)
 
 

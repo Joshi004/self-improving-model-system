@@ -218,6 +218,31 @@ def test_the_stack_is_recorded_in_the_header_and_the_summary(tmp_path: Path) -> 
     assert "todo-s2  env code" in shown
 
 
+def test_a_batch_attempt_keeps_its_given_id_and_records_its_batch(tmp_path: Path) -> None:
+    given = "2026-12-11T10-02-11Z_todo-001_1a2b3c"
+    ref = {"id": "2026-12-11T10-00-00Z_9f8e7d", "n": 37}
+    said: list[str] = []
+    result = run_attempt(
+        load_task("todo/001"),
+        REMOTE,
+        FakeDoors(),  # type: ignore[arg-type]
+        start_runner=FakeRunner(),
+        environ=SHELL,
+        out_root=tmp_path,
+        say=said.append,
+        attempt=given,
+        batch=ref,
+    )
+    assert result.attempt_id == given and result.dir == tmp_path / given
+    log = result.dir / EVENTS_FILE
+    assert validate(log) == []
+    assert read_events(log)[0]["data"]["batch"] == ref
+    assert json.loads((result.dir / "attempt.json").read_text())["batch"] == ref
+    assert f"batch: {ref['id']} #37" in said[0]
+    shown = show.render(trajectory.load(str(result.dir)), color=False)
+    assert f"{ref['id']}  #37" in shown
+
+
 def test_a_log_without_a_stack_still_validates(tmp_path: Path) -> None:
     result = attempt(tmp_path, FakeDoors(), FakeRunner())
     assert "stack" not in read_events(result.dir / EVENTS_FILE)[0]["data"]

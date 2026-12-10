@@ -4,17 +4,25 @@
     uv run foundry build                                               # the runner image
     uv run foundry show <attempt|latest> [--raw] [--thinking] [--setup]  # read one attempt
     uv run foundry stack up <env> -n N [--recreate] | ls [<env>] | down <env>   # copies of an env
+    uv run foundry batch run --tasks <ids|patterns> --models <names> -k K [--parallel N] ...
+    uv run foundry batch resume <batch|latest>                         # many attempts, in parallel
 
 `run` starts the runner in a container on the env's agent network (src/foundry/container.py),
 building its image first when the code changed; `--host` runs it with node on this machine instead,
 as local GGUF models need (Docker on macOS has no GPU). It exits 0 PASS, 2 FAIL, 3 INFRA (our env or
-runner failed: not usable as data), and 1 when it could not start an attempt at all (an unknown task
-or model, the wrong node, no Docker, a stack without the agent network, a busy or stale stack).
+runner failed: not usable as data), 1 when it could not start an attempt at all (an unknown task
+or model, the wrong node, no Docker, a stack without the agent network, a stale stack, a missing
+image), and 4 when its stack is busy (another run holds it: nothing was touched).
 
 `run` uses the env's own stack, or with `--stack todo-s2` one of the copies `stack up` starts
 (src/foundry/stacks.py). It holds the stack's lock from its first health check to its label, so a
 second run on the same stack is refused, and it removes the runner's container before verify however
 the runner ended. SIGTERM is handled like Ctrl-C, so the runner is removed then too.
+
+`batch` runs tasks × models × K attempts over a pool of stacks, each attempt a `foundry run` child
+process, and records them in batches/<batch>/ (src/foundry/batch.py). It names each child's attempt
+(`--attempt-id`), gives it the runner image it built once (`--image`) and its place in the batch
+(`--batch <batch>:<n>`); those three options are for batches.
 
 `show` reads one attempt from its event log only (src/foundry/trajectory.py, src/foundry/show.py). It
 exits 0 when it printed the attempt and 1 when the attempt cannot be found or its log cannot be read.
@@ -24,18 +32,20 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import signal
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from foundry import container, show, stacks, trajectory
+from foundry import batch, container, show, stacks, trajectory
 from foundry.attempt import (
     DEFAULT_TIMEOUT_S,
     HOST,
     Placement,
     RunnerError,
+    check_attempt_id,
     check_node,
     run_attempt,
     start_node_runner,
@@ -68,6 +78,10 @@ def _run(args: argparse.Namespace) -> int:
             raise RunnerError(
                 f"model {choice.name!r} runs locally: local models run on the host, add --host"
             )
+        if args.host and args.image:
+            raise RunnerError("--image names the runner's container image: not with --host")
+        in_batch = batch.parse_ref(args.batch) if args.batch else None
+        given_id = check_attempt_id(args.attempt_id, task) if args.attempt_id else None
         stack = (
             stacks.parse_stack(args.stack, task.env) if args.stack else stacks.own_stack(task.env)
         )
@@ -85,10 +99,20 @@ def _run(args: argparse.Namespace) -> int:
             place, start = HOST, start_node_runner
         else:
             container.preflight(task.env, project=project)
-            image = container.ensure_image()
+            image = container.use_image(args.image) if args.image else container.ensure_image()
             place = Placement("container", image.tag, image.id)
             start = container.ContainerRunner(task.env, image.tag, project=project)
-    except (TaskError, ModelChoiceError, ControlError, RunnerError, stacks.StackError) as err:
+    except stacks.StackBusy as err:
+        print(f"foundry run: {err}", file=sys.stderr)
+        return stacks.BUSY_EXIT
+    except (
+        TaskError,
+        ModelChoiceError,
+        ControlError,
+        RunnerError,
+        stacks.StackError,
+        batch.BatchError,
+    ) as err:
         if lock is not None:
             lock.release()
         print(f"foundry run: {err}", file=sys.stderr)
@@ -97,7 +121,15 @@ def _run(args: argparse.Namespace) -> int:
     try:
         with _sigterm_as_ctrl_c():
             return run_attempt(
-                task, choice, doors, start_runner=start, place=place, timeout=args.timeout, stack=on
+                task,
+                choice,
+                doors,
+                start_runner=start,
+                place=place,
+                timeout=args.timeout,
+                stack=on,
+                attempt=given_id,
+                batch=in_batch,
             ).exit_code
     finally:
         lock.release()
@@ -114,6 +146,25 @@ def _stack(args: argparse.Namespace) -> int:
         return 0
     except stacks.StackError as err:
         print(f"foundry stack {args.action}: {err}", file=sys.stderr)
+        return 1
+
+
+def _batch(args: argparse.Namespace) -> int:
+    try:
+        if args.action == "resume":
+            return batch.resume(args.batch, yes=args.yes)
+        return batch.run(
+            args.tasks,
+            args.models,
+            args.k,
+            parallel=args.parallel,
+            timeout=args.timeout,
+            dry_run=args.dry_run,
+            yes=args.yes,
+            command_line=shlex.join(["foundry", *args.argv]),
+        )
+    except batch.BatchError as err:
+        print(f"foundry batch {args.action}: {err}", file=sys.stderr)
         return 1
 
 
@@ -154,7 +205,9 @@ def build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser(
         "run",
         help="run one attempt at a task",
-        description="Run one attempt. Exit code: 0 PASS, 2 FAIL, 3 INFRA, 1 not started.",
+        description=(
+            "Run one attempt. Exit code: 0 PASS, 2 FAIL, 3 INFRA, 1 not started, 4 stack busy."
+        ),
     )
     run.add_argument("task", help="task id, for example todo/001")
     run.add_argument(
@@ -176,6 +229,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--stack",
         metavar="NAME",
         help="run on this copy of the env, for example todo-s2 (default: the env's own stack)",
+    )
+    # for batches (src/foundry/batch.py), which start each attempt as a child `foundry run`
+    run.add_argument(
+        "--batch", metavar="BATCH:N", help="for batches: this attempt is entry N of that batch"
+    )
+    run.add_argument("--attempt-id", metavar="ID", help="for batches: the attempt's id, given")
+    run.add_argument(
+        "--image",
+        metavar="TAG",
+        help="for batches: use this runner image, which must exist; never build one",
     )
     run.set_defaults(handler=_run)
 
@@ -207,6 +270,67 @@ def build_parser() -> argparse.ArgumentParser:
     )
     down.add_argument("env", help="the env, for example todo")
     down.set_defaults(handler=_stack)
+
+    batches = commands.add_parser(
+        "batch",
+        help="run tasks × models × K attempts over copies of their envs, in parallel",
+        description=(
+            "A batch runs every (task, model) pair K times, rep by rep, at most --parallel attempts "
+            "at once over stacks it starts, each attempt a `foundry run`; it is recorded in "
+            "batches/<batch>/. Ctrl-C once: no new attempts; twice: stop the running ones. "
+            "Exit code: 0 every attempt done, 1 not started or the setup broke, 130 stopped."
+        ),
+    )
+    batch_actions = batches.add_subparsers(dest="action", required=True, metavar="<action>")
+    batch_run = batch_actions.add_parser(
+        "run",
+        help="plan a batch, show it, and run it",
+        description="Plan a batch, show it and ask, then run it.",
+    )
+    batch_run.add_argument(
+        "--tasks",
+        nargs="+",
+        required=True,
+        metavar="TASK",
+        help="task ids or patterns, quoted: todo/001 'todo/*' 'todo/00[1-5]'",
+    )
+    batch_run.add_argument(
+        "--models",
+        nargs="+",
+        required=True,
+        metavar="NAME",
+        help="entries of config/runner.json, separated by commas: glm-5.3,glm-5.3-flash",
+    )
+    batch_run.add_argument(
+        "-k", type=int, required=True, help="how many attempts at each task × model pair"
+    )
+    batch_run.add_argument(
+        "--parallel",
+        type=int,
+        default=batch.DEFAULT_PARALLEL,
+        metavar="N",
+        help=f"attempts at once, over every env (default {batch.DEFAULT_PARALLEL})",
+    )
+    batch_run.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_S,
+        metavar="S",
+        help=f"each attempt's time limit in seconds (default {DEFAULT_TIMEOUT_S:.0f})",
+    )
+    batch_run.add_argument("--dry-run", action="store_true", help="show the plan and stop")
+    batch_run.add_argument("--yes", action="store_true", help="start without asking")
+    batch_run.set_defaults(handler=_batch)
+    batch_resume = batch_actions.add_parser(
+        "resume",
+        help="run what an interrupted batch left",
+        description="Run the entries a stopped or killed batch left, with the image it recorded.",
+    )
+    batch_resume.add_argument("batch", help="a batch id under batches/, or 'latest'")
+    batch_resume.add_argument(
+        "--yes", action="store_true", help="resume without asking when tasks or envs changed"
+    )
+    batch_resume.set_defaults(handler=_batch)
 
     build = commands.add_parser(
         "build",
@@ -247,5 +371,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     args = build_parser().parse_args(argv)
+    args.argv = argv
     return args.handler(args)

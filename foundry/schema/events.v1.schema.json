@@ -216,6 +216,23 @@
                   }
                 }
               },
+              "batch": {
+                "description": "The batch the attempt was run in (since 3.2; absent in older logs and in attempts run alone): the batch's id (its folder under batches/) and the attempt's entry number in it.",
+                "type": "object",
+                "required": [
+                  "id",
+                  "n"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "n": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              },
               "model": {
                 "type": "object",
                 "required": [

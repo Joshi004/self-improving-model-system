@@ -247,6 +247,8 @@ def summary(events: list[Event]) -> dict[str, Any]:
         "imageId": start.get("imageId"),
         # which stack the attempt ran on (since 3.1; absent in older logs): {name, own, project, envHash}
         "stack": start.get("stack"),
+        # the batch the attempt was run in (since 3.2; absent in older logs): {id, n}
+        "batch": start.get("batch"),
         "startedAt": start_line.get("t") if start_line else None,
         "durationMs": _ms_between(start_line, label_line),
         "label": line_data(label_line).get("label"),

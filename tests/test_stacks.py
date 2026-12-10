@@ -280,7 +280,8 @@ def test_run_on_a_busy_stack_is_refused_and_touches_nothing(
     monkeypatch.setattr(stacks, "check_env_code", untouched)
     monkeypatch.setattr(stacks, "remove_leftovers", untouched)
     with StackLock(Stack("todo", "todo-s1")):
-        assert main(["run", "todo/001", "--stack", "todo-s1"]) == 1
+        # 4, not 1: a batch tells "another run took this stack" from "the setup is broken"
+        assert main(["run", "todo/001", "--stack", "todo-s1"]) == stacks.BUSY_EXIT == 4
     assert "todo-s1 is busy" in capsys.readouterr().err
 
 

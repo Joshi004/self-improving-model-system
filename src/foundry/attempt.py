@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import subprocess
 import time
@@ -136,6 +137,21 @@ def attempt_id(task: Task, at: datetime) -> str:
     return f"{stamp}_{task.id.replace('/', '-')}_{secrets.token_hex(3)}"
 
 
+def check_attempt_id(attempt: str, task: Task, out_root: Path = ROOT / "runs") -> str:
+    """An id given from outside (a batch names its attempts, src/foundry/batch.py): the format of
+    `attempt_id`, for this task, and no folder of that name yet. Else a RunnerError."""
+    want = re.compile(
+        r"^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z_"
+        + re.escape(task.id.replace("/", "-"))
+        + r"_[0-9a-f]{6}$"
+    )
+    if not want.match(attempt):
+        raise RunnerError(f"attempt id {attempt!r} is not an id for {task.id}")
+    if (out_root / attempt).exists():
+        raise RunnerError(f"runs/{attempt}/ exists already")
+    return attempt
+
+
 def build_spec(
     *,
     attempt: str,
@@ -243,12 +259,18 @@ def run_attempt(
     timeout: float = DEFAULT_TIMEOUT_S,
     say: Callable[[str], None] | None = None,
     stack: dict[str, Any] | None = None,
+    attempt: str | None = None,
+    batch: dict[str, Any] | None = None,
 ) -> AttemptResult:
     """`stack`: which stack the doors lead to, for the log (`{name, own, project, envHash}`,
-    src/foundry/stacks.py); the caller holds its lock for the whole attempt."""
+    src/foundry/stacks.py); the caller holds its lock for the whole attempt.
+
+    `attempt`: the attempt's id, when the caller named it (a batch does, checked with
+    `check_attempt_id`); else a new one. `batch`: `{id, n}` when the attempt is entry n of a batch.
+    """
     # flushed, so control's lines and the runner's stay in order in a pipe or a log
     say = say or (lambda line: print(line, flush=True))
-    attempt = attempt_id(task, datetime.now(UTC))
+    attempt = attempt or attempt_id(task, datetime.now(UTC))
     folder = out_root / attempt
     folder.mkdir(parents=True)
     log = EventLog(folder / EVENTS_FILE)
@@ -263,10 +285,13 @@ def run_attempt(
             return None
 
     on = f"\nstack: {stack['name']}" if stack else ""
+    on += f"\nbatch: {batch['id']} #{batch['n']}" if batch else ""
     say(f"\n=== {task.id} ({_shown(choice)}) ===\nid: {attempt}{on}\nuser: {task.prompt}\n")
     header = _header(attempt, task, choice, place)
     if stack is not None:
         header["stack"] = stack
+    if batch is not None:
+        header["batch"] = batch
     # never refused, only said and recorded: the header holds commit, dirty and the pin
     for warning in harness_warnings(header["harness"]):
         say(f"! {warning}")
