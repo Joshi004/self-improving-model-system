@@ -6,7 +6,7 @@ Every task's verifier goes through these rules, so proving them here proves them
 from __future__ import annotations
 
 import copy
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -329,7 +329,7 @@ def test_touched_reads_the_table_each_activity_row_names():
     config = {
         "activity": {"table": "activity", "table_column": "row_table", "row_column": "row_id"}
     }
-    world = World(conn, date(2026, 12, 3), config)
+    world = World(conn, datetime(2026, 12, 3, 10, 0), config)
     assert world.touched() == [("tasks", 5), ("subtasks", 12)]
     assert '"row_table" AS t, "row_id" AS k' in conn.sql[-1]
 
@@ -339,5 +339,13 @@ def test_touched_with_one_fixed_table_still_works():
 
     conn = _FakeConn([{"k": 5}, {"k": 9}])
     config = {"activity": {"table": "activity", "row_table": "items", "row_column": "item_id"}}
-    world = World(conn, date(2026, 12, 3), config)
+    world = World(conn, datetime(2026, 12, 3, 10, 0), config)
     assert world.touched() == [("items", 5), ("items", 9)]
+
+
+def test_the_world_clock_gives_today_and_the_time():
+    from sims.verify import World
+
+    world = World(_FakeConn([]), datetime(2027, 3, 15, 18, 30))
+    assert world.today == date(2027, 3, 15)
+    assert world.clock == datetime(2027, 3, 15, 18, 30)

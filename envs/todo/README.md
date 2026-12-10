@@ -8,16 +8,17 @@ docker compose up -d --build
 uv run pytest envs/todo/tests # from the SIMS root: backend, MCP, control
 ```
 
-After a change to `db/` (the schema or the seed), run `docker compose down -v` first: Postgres loads them only into
-an empty volume, so a running stack keeps the old schema. Foundry's pool stacks do this themselves when they restart.
+After a change to `db/schema.sql` or `worlds/w000.sql`, run `docker compose down -v` first: Postgres loads them only
+into an empty volume, so a running stack keeps the old schema. Foundry's pool stacks do this themselves when they
+restart. Other worlds need no restart: a reset reads the world's file each time.
 
 | Service | Host port | For | What it is |
 |---|---|---|---|
 | frontend | 3100 | people watching | React UI (nginx). Polls every second, highlights changed rows, shows the activity log. |
 | backend | 8180 | debugging | FastAPI. The only writer of the database; logs every change with its actor. `/docs` has the API. |
 | mcp | 8100 | **the agent** | MCP server at `/mcp`: the 14 tools below. |
-| control | 9100 | **the orchestrator only** | `GET /health`; `POST /reset` and `POST /verify {"task":"todo/001"}` with `Authorization: Bearer $SIMS_CONTROL_TOKEN`. |
-| db | none | internal | Postgres 16. `db/schema.sql`, `db/seed.sql` (world w000: Thursday 2026-12-03 10:00). |
+| control | 9100 | **the orchestrator only** | `GET /health`; `POST /reset {"world":"w007"}` (no body: w000) and `POST /verify {"task":"todo/001"}` with `Authorization: Bearer $SIMS_CONTROL_TOKEN`. |
+| db | none | internal | Postgres 16. `db/schema.sql`; a new database loads world w000 (`worlds/w000.sql`: Thursday 2026-12-03 10:00). |
 
 All host ports listen on 127.0.0.1 only and can be changed in `.env`.
 
@@ -28,8 +29,13 @@ container (`foundry/runner/compose.yaml`), so the agent reaches the app only thr
 
 ## The world
 
-- **`sims_world`:** the world's name and its local date and time (`now`), one row. `/meta/today` returns
-  `{today, now, world}` from it. Until 3.4b, control still reads "today" from `SIMS_TODAY`, which must match.
+A world is one start state: every row a reset loads, with its own date and time. Each is a file,
+`worlds/wNNN.sql`, that fills every table and ends by moving the id sequences past its rows (`setval`).
+`w000` is hand-written (today's seed).
+
+- **`sims_world`:** the world's name and its local date and time (`now`), one row. It is the world's only clock:
+  `/meta/today` returns `{today, now, world}` from it, Foundry stamps the model's turn with it, and control hands
+  it to the verifier (`world.today`, `world.clock`).
 - **`tasks`:** in Work, Home or Errands (fixed: the tools name them). Each has a title, notes, a due date, a
   priority, done, `tags` (lowercase, unique and sorted, at most 10) and `remind_at` (a reminder, world-local time).
   `created_at`, `updated_at` and `completed_at` are real-time bookkeeping: no tool shows them.
@@ -58,9 +64,11 @@ offers the model only the tools its `task.yaml` allows; the runner's bridge drop
 
 ## Working with it
 
-- **Reset:** `POST /reset` (under a second), or `docker compose down -v && docker compose up -d` (a full rebuild of the database).
+- **Reset:** `POST /reset` loads w000, and `POST /reset {"world": "w001"}` another world (under a second; the reply
+  names the world and its `now`). `docker compose down -v && docker compose up -d` rebuilds the database from
+  scratch, as w000.
 - **Inspect the MCP door by hand:** `npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL `http://localhost:8100/mcp`.
-- **Run an agent on it:** `uv run foundry run todo/001` from `SIMS/`: the runner in its container on the agent
+- **Run an agent on it:** `uv run foundry run todo/001 [--world w001]` from `SIMS/`: the runner in its container on the agent
   network, or with `--host` on this machine (the runner's bridge is `foundry/runner/bridge.ts`; see `docs/00` §4). Each attempt ends `PASS`, `FAIL` or `INFRA` (exit 0 / 2 / 3) and
   writes `runs/<attempt>/events.jsonl` (everything, in order) and `attempt.json` (a summary).
   `INFRA` means the env or runner failed (health before/after, a transport error, or a tool result the MCP server

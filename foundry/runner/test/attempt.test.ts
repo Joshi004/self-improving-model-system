@@ -21,11 +21,12 @@ const KEY = 'test-key-never-logged'
 
 function specFor(mcpUrl: string) {
   return parseSpec({
-    v: 3,
+    v: 4,
     attemptId: '2026-12-09T14-02-11Z_todo-001_a3f9c1',
     task: { id: 'todo/001', env: 'todo', hash: 'sha256:abc' },
     prompt: 'Mark task 1 as done.',
-    today: '2026-12-03',
+    today: '2027-03-15',
+    time: '18:30:00',
     model: {
       name: 'test',
       source: 'config',
@@ -112,6 +113,11 @@ test('an attempt records every source in one log, and the model requests can be 
     // the system prompt is in the harness's own record of each request
     const call = runner.find((line) => line.kind === 'inference-call')!.data as { call: { messages: { role: string }[] } }
     assert.equal(call.call.messages[0]?.role, 'system')
+
+    // the user turn is stamped with the world's date and time from the spec, not the machine's clock
+    const user = (model.requests[0].body.messages as { role: string; content: string }[]).find((m) => m.role === 'user')
+    assert.match(user?.content ?? '', /\[Current local time: Monday 2027-03-15 18:30:00 /)
+    assert.match(report.clock?.stampedAt ?? '', /^2027-03-15T18:30:00[+-]\d\d:\d\d$/)
 
     // rebuilt from the log, the model requests are exactly the ones the server received
     const sent = runner.filter((line) => line.source === 'model').map((line) => (line.data as { request: unknown }).request)
@@ -249,7 +255,7 @@ function inferenceCall(round: number, names: string[]): CompletionEvent {
 const LOCAL = { name: 'local', source: '--model', entry: { type: 'local', id: 'Qwen3.5-2B-Q4_K_M' } }
 
 function localSpec(mcpUrl: string) {
-  return parseSpec({ ...JSON.parse(JSON.stringify(specFor(mcpUrl))), v: 3, model: LOCAL })
+  return parseSpec({ ...JSON.parse(JSON.stringify(specFor(mcpUrl))), v: 4, model: LOCAL })
 }
 
 function readLines(logFile: string): EventLine[] {

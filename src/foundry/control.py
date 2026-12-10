@@ -1,7 +1,7 @@
-"""An env's doors, as Foundry control uses them: health, reset, verify, and the world's date.
+"""An env's doors, as Foundry control uses them: health, reset, verify, and the world's clock.
 
-    control door  (envs/<env>/control/app.py)   GET /health, POST /reset, POST /verify
-    the app's API (envs/<env>/backend)           GET /meta/today
+    control door  (envs/<env>/control/app.py)   GET /health, POST /reset {"world"}, POST /verify
+    the app's API (envs/<env>/backend)           GET /meta/today: the loaded world's date, time and name
     the MCP door                                 only its URL: the runner is the one that talks to it
 
 A runner on the host reaches MCP at its host port; one in a container reaches it on the env's agent
@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +30,10 @@ from foundry.task import ROOT
 
 TIMEOUT_S = 10.0
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+ISO_DATE_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+# A world's name: envs/<env>/worlds/<name>.sql
+WORLD = re.compile(r"^w[0-9]{3}$")
+DEFAULT_WORLD = "w000"
 AGENT_MCP_URL = "http://mcp:8000/mcp"
 
 
@@ -49,6 +53,19 @@ class Health:
         if self.error is not None:
             out["error"] = self.error
         return out
+
+
+@dataclass(frozen=True)
+class WorldClock:
+    """The loaded world's clock, as the env's tools report it (GET /meta/today)."""
+
+    today: str  # YYYY-MM-DD
+    time: str  # HH:MM:SS, the world's local time of day
+    world: str  # wNNN
+
+    @property
+    def now(self) -> str:
+        return f"{self.today}T{self.time}"
 
 
 def describe_health(health: Health) -> str:
@@ -124,8 +141,13 @@ class EnvDoors:
             error=f"HTTP {response.status_code}",
         )
 
-    def reset(self) -> None:
-        self._post("/reset")
+    def reset(self, world: str = DEFAULT_WORLD) -> dict[str, Any]:
+        """Load `world` and snapshot it; the reply names the world loaded and its `now`."""
+        reply = self._post("/reset", {"world": world})
+        loaded = reply.get("world") if isinstance(reply, dict) else None
+        if loaded != world:
+            raise ControlError(f"/reset: asked for world {world}, got {str(reply)[:200]}")
+        return reply
 
     def verify(self, task_id: str) -> dict[str, Any]:
         verdict = self._post("/verify", {"task": task_id})
@@ -133,8 +155,9 @@ class EnvDoors:
             raise ControlError(f"/verify: not a verdict: {str(verdict)[:200]}")
         return verdict
 
-    def world_today(self) -> str:
-        """The date the env's tools report, so the stamp, the tools and the verifier agree."""
+    def world_clock(self) -> WorldClock:
+        """The world's date and time as the env's tools report them, so the stamp, the tools and
+        the verifier agree; and the world's name, so an attempt knows which world it ran on."""
         url = f"{self.api_url}/meta/today"
         try:
             with self._client() as client:
@@ -144,12 +167,27 @@ class EnvDoors:
         if not response.is_success:
             raise ControlError(f"{url}: HTTP {response.status_code}")
         try:
-            today = response.json().get("today")
-        except (ValueError, AttributeError):
-            today = None
-        if not isinstance(today, str) or not ISO_DATE.match(today) or not _is_date(today):
-            raise ControlError(f'{url}: expected {{"today": "YYYY-MM-DD"}}, got {today!r}')
-        return today
+            body = response.json()
+        except ValueError:
+            body = None
+        body = body if isinstance(body, dict) else {}
+        today, now, world = body.get("today"), body.get("now"), body.get("world")
+        if not (
+            isinstance(today, str)
+            and ISO_DATE.match(today)
+            and _is_date(today)
+            and isinstance(now, str)
+            and ISO_DATE_TIME.match(now)
+            and _is_date_time(now)
+            and now[:10] == today
+            and isinstance(world, str)
+            and WORLD.match(world)
+        ):
+            raise ControlError(
+                f'{url}: expected {{"today": "YYYY-MM-DD", "now": "YYYY-MM-DDTHH:MM:SS", '
+                f'"world": "wNNN"}} that agree, got {str(body)[:200]}'
+            )
+        return WorldClock(today=today, time=now[11:], world=world)
 
     def _post(self, path: str, body: Any = None) -> Any:
         try:
@@ -188,6 +226,14 @@ def _env_file(env: str, root: Path) -> Callable[[str], str]:
 def _is_date(text: str) -> bool:
     try:
         date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_date_time(text: str) -> bool:
+    try:
+        datetime.fromisoformat(text)
     except ValueError:
         return False
     return True

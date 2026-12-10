@@ -1,6 +1,6 @@
 // The runner's input: runs/<attempt>/spec.json, written by Foundry control (src/foundry/attempt.py).
 //
-// It holds everything one attempt needs and no secret: the task's prompt and tools, the world's date,
+// It holds everything one attempt needs and no secret: the task's prompt and tools, the world's date and time,
 // the model entry control chose, the MCP URL to reach, and where the runner's lines start in the
 // attempt's event log (foundry/runner/events.ts). The runner never reads task.yaml or
 // config/runner.json itself; control resolved both.
@@ -13,10 +13,11 @@
 import { readFileSync } from 'node:fs'
 import { parseEntry, type SelectedModel } from './models.ts'
 
-export const SPEC_VERSION = 3
+export const SPEC_VERSION = 4
 
-const FIELDS = ['v', 'attemptId', 'task', 'prompt', 'today', 'model', 'modelUrl', 'mcp', 'tools', 'run', 'log'] as const
+const FIELDS = ['v', 'attemptId', 'task', 'prompt', 'today', 'time', 'model', 'modelUrl', 'mcp', 'tools', 'run', 'log'] as const
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+const TIME = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/
 const SOURCES = new Set(['config', '--model'])
 
 export interface Spec {
@@ -24,8 +25,10 @@ export interface Spec {
   readonly attemptId: string
   readonly task: { readonly id: string; readonly env: string; readonly hash: string }
   readonly prompt: string
-  // the world's date, YYYY-MM-DD (GET /meta/today, read by control)
+  // the world's date, YYYY-MM-DD, and its local time of day, HH:MM:SS (GET /meta/today, read by
+  // control): the model's turn is stamped with them
   readonly today: string
+  readonly time: string
   readonly model: SelectedModel
   // the model proxy's base URL (.../v1), or null: send to Bitdeer with the key from the environment
   readonly modelUrl: string | null
@@ -59,6 +62,11 @@ export function parseSpec(raw: unknown): Spec {
   const today = text(top.today, 'spec.today')
   if (!ISO_DATE.test(today) || Number.isNaN(Date.parse(today))) {
     throw new Error(`spec.today: expected YYYY-MM-DD, got ${JSON.stringify(today)}`)
+  }
+
+  const time = text(top.time, 'spec.time')
+  if (!TIME.test(time) || Number.isNaN(Date.parse(`${today}T${time}`))) {
+    throw new Error(`spec.time: expected HH:MM:SS, got ${JSON.stringify(time)}`)
   }
 
   const model = parseModel(top.model)
@@ -104,6 +112,7 @@ export function parseSpec(raw: unknown): Spec {
     task: { id: text(task.id, 'spec.task.id'), env: text(task.env, 'spec.task.env'), hash: text(task.hash, 'spec.task.hash') },
     prompt: text(top.prompt, 'spec.prompt'),
     today,
+    time,
     model,
     modelUrl,
     mcp: { name: text(mcp.name, 'spec.mcp.name'), url },

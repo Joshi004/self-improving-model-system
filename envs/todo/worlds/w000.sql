@@ -1,6 +1,6 @@
--- World w000, hand-written. Its clock: Thursday 2026-12-03 10:00 (sims_world). Until 3.4b, control
--- still reads "today" from SIMS_TODAY, which must say the same date (a test checks it).
--- Fixed ids and dates so every attempt starts from exactly the same state.
+-- World w000, hand-written. Its clock: Thursday 2026-12-03 10:00 (sims_world).
+-- A new database loads it, and so does a reset without a world (control's POST /reset).
+-- Fixed ids and dates so every attempt on this world starts from exactly the same state.
 --
 -- Overdue = not done and due_date < today. In this world:
 --   Home:    5, 6 overdue and open; 7 overdue but already done; 8 due today (not overdue)

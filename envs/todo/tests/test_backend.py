@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from conftest import CONFIG
-
 
 def test_seed_state(api):
     tasks = api.get("/tasks").json()
@@ -15,8 +13,6 @@ def test_seed_state(api):
 def test_the_world_clock_comes_from_the_world(api):
     clock = api.get("/meta/today").json()
     assert clock == {"today": "2026-12-03", "now": "2026-12-03T10:00:00", "world": "w000"}
-    # until 3.4b, control reads today from SIMS_TODAY: w000 must say the same date
-    assert clock["today"] == CONFIG["SIMS_TODAY"]
 
 
 def test_filters(api):

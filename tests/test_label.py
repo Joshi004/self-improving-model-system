@@ -66,5 +66,20 @@ def test_the_run_is_judged_on_the_date_it_was_stamped_with_or_it_is_infra() -> N
     assert label(**base, verdict=verdict(False), today="2026-12-03").label == "FAIL"
 
 
+def test_since_3_4b_the_time_of_day_is_checked_too() -> None:
+    base = {"pre_health": HEALTHY, "post_health": HEALTHY, "today": "2027-03-15"}
+    judged = verdict(True, today="2027-03-15", clock="2027-03-15T18:30:00")
+    assert label(**base, verdict=judged, now="2027-03-15T18:30:00") == Labelled("PASS", [])
+    # one time written two ways is one time
+    assert label(**base, verdict=judged, now="2027-03-15T18:30").label == "PASS"
+    assert label(**base, verdict=judged, now="2027-03-15T10:00:00") == Labelled(
+        "INFRA", ["clock: run stamped 2027-03-15T10:00:00, verifier used 2027-03-15T18:30:00"]
+    )
+    # a verdict from before 3.4b has no clock: its date is still checked
+    assert label(**base, verdict=verdict(True, today="2027-03-14"), now="2027-03-15T18:30:00") == (
+        Labelled("INFRA", ["clock: run stamped 2027-03-15, verifier used 2027-03-14"])
+    )
+
+
 def test_exit_codes() -> None:
     assert EXIT_CODE == {"PASS": 0, "FAIL": 2, "INFRA": 3}

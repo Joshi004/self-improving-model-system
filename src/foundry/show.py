@@ -115,8 +115,13 @@ class _Out:
         )
         self.field("task", f"{sm.get('task')}  {self.s.dim(_short(sm.get('taskHash')))}")
         self.field("model", _model_line(sm))
+        world = sm.get("world")
+        if isinstance(world, str):  # since 3.4b
+            self.field("world", world)
         clock = sm.get("clock") or {}
-        self.field("date", f"{clock.get('today')} ({clock.get('source')})" if clock else "not read")
+        # since 3.4b the world's time as well; older runs were stamped at 10:00
+        when = str(clock.get("now")).replace("T", " ") if clock.get("now") else clock.get("today")
+        self.field("date", f"{when} ({clock.get('source')})" if clock else "not read")
         self.field("harness", _commit_line(sm.get("harness"), self.s))
         self.field("sims", _commit_line(sm.get("sims"), self.s))
         image = sm.get("image")

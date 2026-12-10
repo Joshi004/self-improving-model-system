@@ -23,7 +23,7 @@ services:
       POSTGRES_DB: todo
     volumes:
       - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./db/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+      - ./worlds/w000.sql:/docker-entrypoint-initdb.d/02-world.sql:ro   # a new database starts as w000
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U todo -d todo"]
       interval: 1s
@@ -36,7 +36,6 @@ services:
     image: sims-todo-backend:${SIMS_IMAGE_TAG:-dev}
     environment:
       DATABASE_URL: postgresql://todo:todo@db:5432/todo
-      SIMS_TODAY: ${SIMS_TODAY:-2026-12-03}
     depends_on:
       db: { condition: service_healthy }
     ports:
@@ -69,11 +68,10 @@ services:
       DATABASE_URL: postgresql://todo:todo@db:5432/todo
       SIMS_ENV_NAME: todo
       SIMS_CONTROL_TOKEN: ${SIMS_CONTROL_TOKEN:?set SIMS_CONTROL_TOKEN in .env}
-      SIMS_TODAY: ${SIMS_TODAY:-2026-12-03}
       BACKEND_URL: http://backend:8080
       MCP_URL: http://mcp:8000/mcp
     volumes:
-      - ./db/seed.sql:/db/seed.sql:ro
+      - ./worlds:/env/worlds:ro                     # the worlds a reset can load
       - ./verify.toml:/env/verify.toml:ro
       - ../../tasks/todo:/tasks/todo:ro
       - ../../src/sims/verify:/srv/sims/verify:ro   # the shared verifier code

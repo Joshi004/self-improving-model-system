@@ -280,7 +280,7 @@ test('end to end through the harness: a tool call, its result, then the answer, 
           messages: [{ role: 'user', content: 'What is 2 + 3?' }],
           tools: [add],
           modelRound: round.port,
-          now: frozenClock('2026-12-03').now
+          now: frozenClock('2026-12-03', '10:00:00').now
         })) {
           if (event.type === 'content') text += event.text
         }

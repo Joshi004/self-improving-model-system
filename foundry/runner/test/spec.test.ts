@@ -11,11 +11,12 @@ const remoteEntry = {
   budget: { requests: 60, tokens: 1500000 }
 }
 const good = {
-  v: 3,
+  v: 4,
   attemptId: '2026-12-09T14-02-11Z_todo-001_a3f9c1',
   task: { id: 'todo/001', env: 'todo', hash: 'sha256:abc' },
   prompt: 'Mark every overdue task in my Home list as done.',
   today: '2026-12-03',
+  time: '10:00:00',
   model: { name: 'glm-5.3-flash', source: 'config', entry: remoteEntry },
   modelUrl: null,
   mcp: { name: 'todo', url: 'http://localhost:8100/mcp' },
@@ -47,13 +48,14 @@ test('a local model needs no budget', () => {
 
 test('a missing or unknown field is refused, and named', () => {
   assert.throws(() => parseSpec(without('today')), /spec\.today: missing/)
+  assert.throws(() => parseSpec(without('time')), /spec\.time: missing/)
   assert.throws(() => parseSpec({ ...good, token: 'x' }), /spec\.token: unknown field/)
   assert.throws(() => parseSpec({ ...good, run: { defer: true } }), /spec\.run\.maxToolRounds: missing/)
   assert.throws(() => parseSpec(without('log')), /spec\.log: missing/)
 })
 
 test('another spec version is refused', () => {
-  assert.throws(() => parseSpec({ ...good, v: 2 }), /spec\.v: this runner reads version 3, got 2/)
+  assert.throws(() => parseSpec({ ...good, v: 3 }), /spec\.v: this runner reads version 4, got 3/)
 })
 
 test('a remote model in a container is sent through the model proxy: modelUrl, plain http, no key', () => {
@@ -70,6 +72,9 @@ test('a remote model in a container is sent through the model proxy: modelUrl, p
 
 test('bad values are refused', () => {
   assert.throws(() => parseSpec({ ...good, today: '03/12/2026' }), /spec\.today/)
+  for (const time of ['10:00', '24:00:00', '9:30:00', '10:00:00Z', '']) {
+    assert.throws(() => parseSpec({ ...good, time }), /spec\.time/, time)
+  }
   assert.throws(() => parseSpec({ ...good, tools: [] }), /spec\.tools/)
   assert.throws(() => parseSpec({ ...good, mcp: { name: 'todo', url: 'not a url' } }), /spec\.mcp\.url/)
   assert.throws(() => parseSpec({ ...good, run: { defer: 'yes', maxToolRounds: 10 } }), /spec\.run\.defer/)

@@ -1,6 +1,6 @@
 """The `foundry` command.
 
-    uv run foundry run <task> [--model NAME] [--timeout S] [--host] [--stack NAME]   # one attempt
+    uv run foundry run <task> [--model NAME] [--world wNNN] [--timeout S] [--host] [--stack NAME]
     uv run foundry build                                               # the runner image
     uv run foundry show <attempt|latest> [--raw] [--thinking] [--setup]  # read one attempt
     uv run foundry stack up <env> -n N [--recreate] | ls [<env>] | down <env>   # copies of an env
@@ -16,7 +16,8 @@ runner failed: not usable as data), 1 when it could not start an attempt at all 
 or model, the wrong node, no Docker, a stack without the agent network, a stale stack, a missing
 image), and 4 when its stack is busy (another run holds it: nothing was touched).
 
-`run` uses the env's own stack, or with `--stack todo-s2` one of the copies `stack up` starts
+`run` resets the env to a world, w000 by default or `--world w007` (envs/<env>/worlds/<world>.sql).
+It uses the env's own stack, or with `--stack todo-s2` one of the copies `stack up` starts
 (src/foundry/stacks.py). It holds the stack's lock from its first health check to its label, so a
 second run on the same stack is refused, and it removes the runner's container before verify however
 the runner ended. SIGTERM is handled like Ctrl-C, so the runner is removed then too.
@@ -54,10 +55,11 @@ from foundry.attempt import (
     RunnerError,
     check_attempt_id,
     check_node,
+    check_world,
     run_attempt,
     start_node_runner,
 )
-from foundry.control import ControlError, EnvDoors
+from foundry.control import DEFAULT_WORLD, ControlError, EnvDoors
 from foundry.models import ModelChoiceError, choose_model
 from foundry.task import TaskError, load_task
 
@@ -89,6 +91,7 @@ def _run(args: argparse.Namespace) -> int:
             raise RunnerError("--image names the runner's container image: not with --host")
         in_batch = batch.parse_ref(args.batch) if args.batch else None
         given_id = check_attempt_id(args.attempt_id, task) if args.attempt_id else None
+        world = check_world(args.world, task)
         stack = (
             stacks.parse_stack(args.stack, task.env) if args.stack else stacks.own_stack(task.env)
         )
@@ -137,6 +140,7 @@ def _run(args: argparse.Namespace) -> int:
                 stack=on,
                 attempt=given_id,
                 batch=in_batch,
+                world=world,
             ).exit_code
     finally:
         lock.release()
@@ -282,6 +286,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--stack",
         metavar="NAME",
         help="run on this copy of the env, for example todo-s2 (default: the env's own stack)",
+    )
+    run.add_argument(
+        "--world",
+        default=DEFAULT_WORLD,
+        metavar="NAME",
+        help=f"reset the env to this world, envs/<env>/worlds/NAME.sql (default {DEFAULT_WORLD})",
     )
     # for batches (src/foundry/batch.py), which start each attempt as a child `foundry run`
     run.add_argument(

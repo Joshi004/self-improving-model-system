@@ -4,16 +4,16 @@ Copied from `envs/todo` (2026-12-03). The generic parts are ready to use; the ap
 
 | Part | State |
 |---|---|
-| `control/` | **Generic, use as is.** Reset clears every table and re-runs `db/seed.sql`; verify loads `tasks/<app>/<id>/verifier.py`. Set `SIMS_ENV_NAME`. |
+| `control/` | **Generic, use as is.** Reset clears every table and loads a world, `worlds/wNNN.sql` (`POST /reset {"world": "w007"}`; no body: w000); verify loads `tasks/<app>/<id>/verifier.py` and hands it the loaded world's clock. Set `SIMS_ENV_NAME`. |
 | `compose.yaml`, `.env.example` | Generic: replace `APP` / `APP_` with the app name. Keep the two networks (`app` for every service, `agent` for `mcp` only: Foundry's runner joins it) and the MCP service's name `mcp` on port 8000, which Foundry reaches as `http://mcp:8000/mcp`. For Foundry's stacks (`uv run foundry stack up <app> -n N`), keep the ports as `${APP_*_PORT-default}` (an empty value means any free port), the `image:` names with `${SIMS_IMAGE_TAG:-dev}` (replace `app` with the app name) and the `sims.env-hash` label on `control`. |
 | `tests/conftest.py` | Generic: the `api` and `control` fixtures (reset before each test). |
 | `frontend/` | Shell: Vite + React + Tailwind + TanStack Query, nginx, the typed client and `useHighlights`. Write `src/App.tsx`. |
-| `backend/`, `mcp/`, `db/` | Skeletons: write the schema, seed, routes and tools. |
+| `backend/`, `mcp/`, `db/`, `worlds/` | Skeletons: write the schema, w000, routes and tools. The world's clock is ready: `sims_world` in the schema, its row in `worlds/w000.sql`, and `/meta/today` in the backend. |
 
 ## New environment checklist
 
 1. `cp -r envs/_template envs/<app>`, then replace `APP` / `APP_` everywhere.
-2. `db/schema.sql`: the tables (each with a single-column primary key), plus `activity`. `db/seed.sql`: fixed ids and dates. No snapshot tables: `/reset` copies every table into schema `sims_seed`.
+2. `db/schema.sql`: the tables (each with a single-column primary key), plus `activity` and `sims_world` (kept as it is). `worlds/w000.sql`: the world's clock row, then fixed ids and dates, then `setval` for each serial id. No snapshot tables: `/reset` copies every table into schema `sims_seed`.
    `verify.toml`: the tables and columns **not** compared (the activity log, timestamps the backend sets) and where the activity log is. Everything else is compared.
 3. `backend/app/main.py`: the routes. Every write logs an activity row; errors name the valid values.
 4. `mcp/server.py`: 3–6 tools through the backend API, documented like an API reference.

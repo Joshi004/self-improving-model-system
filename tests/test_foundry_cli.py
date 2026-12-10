@@ -34,9 +34,12 @@ def test_show_refuses_an_unknown_attempt(capsys: pytest.CaptureFixture[str]) -> 
     [
         (["run", "todo/999"], "tasks/todo/999/task.yaml: not found"),
         (["run", "todo/001", "--model", "nope"], "unknown model 'nope'"),
+        (["run", "todo/001", "--world", "w1"], "a world is named w and three digits"),
+        (["run", "todo/001", "--world", "../w000"], "a world is named w and three digits"),
+        (["run", "todo/001", "--world", "w999"], "envs/todo/worlds/w999.sql does not exist"),
     ],
 )
-def test_run_refuses_an_unknown_task_or_model(
+def test_run_refuses_an_unknown_task_model_or_world(
     argv: list[str], says: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # exit 1: no attempt was started, nothing was touched

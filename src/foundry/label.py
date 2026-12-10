@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 
 from foundry.control import Health, describe_health
@@ -32,12 +33,15 @@ def label(
     runner_reasons: Sequence[str] = (),
     verdict: dict[str, Any] | None = None,
     today: str | None = None,
+    now: str | None = None,
 ) -> Labelled:
     """
     pre_health / post_health: the env before the reset and after the runner (None: not reached)
-    errors: control's own failed stages (reset, date, the runner not starting or not reporting, verify)
+    errors: control's own failed stages (reset, the world's clock, the runner not starting or not
+        reporting, verify)
     runner_reasons: the runner's report: its failed stages, the bridge's and the model's infra reasons
-    today: the world date the run was stamped with; the verifier must have used the same
+    today, now: the world's date, and its date and time, that the run was stamped with; the
+        verifier must have used the same (`details.today` and, since 3.4b, `details.clock`)
     """
     reasons: list[str] = []
     if not pre_health.ok:
@@ -48,11 +52,15 @@ def label(
     if post_health is not None and not post_health.ok:
         reasons.append(f"env unhealthy after the run: {describe_health(post_health)}")
 
-    # two dates in one attempt make its verdict meaningless (notes04 §7)
+    # two clocks in one attempt make its verdict meaningless (notes04 §7)
     details = verdict.get("details") if verdict else None
-    judged = details.get("today") if isinstance(details, dict) else None
-    if today and isinstance(judged, str) and judged != today:
-        reasons.append(f"clock: run stamped {today}, verifier used {judged}")
+    details = details if isinstance(details, dict) else {}
+    judged_now, judged_today = details.get("clock"), details.get("today")
+    if now and isinstance(judged_now, str):
+        if _instant(judged_now) != _instant(now):
+            reasons.append(f"clock: run stamped {now}, verifier used {judged_now}")
+    elif today and isinstance(judged_today, str) and judged_today != today:
+        reasons.append(f"clock: run stamped {today}, verifier used {judged_today}")
 
     if verdict is None and not reasons:
         reasons.append("no verdict")
@@ -60,3 +68,11 @@ def label(
     if reasons:
         return Labelled("INFRA", reasons)
     return Labelled("PASS" if verdict and verdict["passed"] else "FAIL", [])
+
+
+def _instant(text: str) -> datetime | str:
+    """A date and time, compared as values (10:00 and 10:00:00 are one time); the text if it isn't one."""
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return text

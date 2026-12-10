@@ -2,7 +2,7 @@
 
 **Status:** in progress. 3.0–3.3 closed (2026-12-10). 3.4 rebuilt into 3.4a–3.4e around worlds and a gate
 (2026-12-10, research and design in `notes/notes05.md` §2). D1–D6, D9, D10 and D16–D18 decided, D15 in part; the
-rest are open, each with a recommendation. 3.4a in progress.
+rest are open, each with a recommendation. 3.4a and 3.4b closed (2026-12-10); 3.4c next.
 
 **What this is:** the zoomed-in plan for Phase 3 of `docs/03-trajectory-framework-plan.md`, split into sub-phases
 (3.0 to 3.9) that are built and closed one after another.
@@ -92,8 +92,8 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | 3.1 | Stacks: several copies of an env; `foundry run --stack`; one attempt per stack | M | D2, D3 | ✅ |
 | 3.2 | Batches: `foundry batch run`, parallel attempts, the batch record, retry, resume | M | D4, D5 | ✅ |
 | 3.3 | Report and sample: pass rates per task × model; picking attempts to read | S | — | ✅ |
-| 3.4a | The to-do app grows (reopen, tags, subtasks, reminders), gets its own clock; tools frozen | M | D10, D18; look at the page | 🔄 |
-| 3.4b | Worlds, the mechanics: reset and runs take a world; the stamp shows its day and time | M | — | ⬜ |
+| 3.4a | The to-do app grows (reopen, tags, subtasks, reminders), gets its own clock; tools frozen | M | D10, D18; look at the page | ✅ |
+| 3.4b | Worlds, the mechanics: reset and runs take a world; the stamp shows its day and time | M | — | ✅ |
 | 3.4c | Worlds, the generator: 50 worlds from reviewed word lists | M | review the word lists and a few worlds | ⬜ |
 | 3.4d | The gate: reference and wrong solutions, `foundry gate`, batches spread over worlds | M | — (D16 decided) | ⬜ |
 | 3.4e | To-do tasks: about 9 new ones, gated over the worlds, each with a quick batch | L | D7, D8; sign off each verifier | ⬜ |
@@ -654,7 +654,7 @@ batch.
 
 It is built in five parts, closed one after another.
 
-## 3.4a The to-do app grows 🔄
+## 3.4a The to-do app grows ✅
 
 **Goal:** the to-do app gains what more varied tasks need (reopen, tags, subtasks, reminders with a time) and its
 own clock. Then its tool list is frozen: tasks choose from these tools and never add their own (D9).
@@ -744,11 +744,27 @@ own clock. Then its tool list is frozen: tasks choose from these tools and never
   `list_tasks` changed; its verifier doesn't, so it needs no new sign-off.
 - **You** look at the page.
 
-**Result:**
+**Result:** closed 2026-12-10.
+- Built as D18 decided:
+  - the schema: `sims_world` (the world's name and clock), tags, reminders, subtasks, and activity rows that name
+    their table;
+  - the backend's routes and the 14 MCP tools, frozen in `tools_list.snapshot.json`;
+  - the bridge offers each task only its allowed tools;
+  - w000 grown (18 tasks, 10 subtasks, tags, reminders) without changing todo/001's answer;
+  - `src/sims/verify` in a stack's stamp;
+  - the stale `docker compose` advice fixed.
+- Changed from the plan, at the owner's request: the page edits everything the tools can, and was redesigned (top
+  bar with the clock, filter bar, task details panel).
+- Checks:
+  - 430 Python, 49 env and 75 runner tests pass;
+  - todo/001's gates pass unchanged;
+  - `foundry run todo/001` PASSes on the committed tree (glm-5.3);
+  - the owner looked at the page.
+- Control still reads "today" from `SIMS_TODAY`; 3.4b removes it, as planned.
 
 ---
 
-## 3.4b Worlds: the mechanics ⬜
+## 3.4b Worlds: the mechanics ✅
 
 **Goal:** reset can load any of several worlds, each with its own date and time, and every attempt records the
 world it ran on.
@@ -764,14 +780,15 @@ world it ran on.
   - the name must be `w` and three digits (422 if not), and the file must exist (404 if not). Worlds are loaded
     from `envs/todo/worlds/`, mounted read-only;
   - the reply names the world and its now;
-  - `World` gains `world.now` beside `world.today`.
+  - `World` gains `world.clock` (the world's date and time) beside `world.today`. (`world.now(table)` is already
+    the table as it is now, so the plan's `world.now` was renamed: owner, 2026-12-10.)
 - **Foundry:**
   - `EnvDoors.reset(world)`;
   - `foundry run --world`, default w000;
   - `world` in the log's first line (an added field: the schema gains it, and `v` stays 1), in `attempt.json` and
     in `foundry show`.
 - **The stamp's time.** The runner's spec carries the world's time as well as its date (spec version 4, on both
-  sides), and the runner stamps it (`foundry/runner/clock.ts`). So the model sees the world's day and time, not
+  sides: a `time` field beside `today`), and the runner stamps it (`foundry/runner/clock.ts`). So the model sees the world's day and time, not
   always 10:00. `label.py` already makes an attempt INFRA when the stamp's date and the verifier's differ; the time
   is checked the same way.
 
@@ -784,7 +801,36 @@ world it ran on.
   and its stamp shows w001's day and time. w000 as before.
 - The time a reset takes, measured again.
 
-**Result:**
+**Result:** closed 2026-12-10.
+- **Built as planned:**
+  - `envs/todo/worlds/w000.sql`, which was `db/seed.sql`;
+  - control's `/reset {"world"}`: 422 for a bad name, 404 for a missing file, 500 when a world file names
+    another world in `sims_world`; the reply is `{status, world, now}`;
+  - `/verify` hands the verifier the clock of the world as loaded (`sims_seed.sims_world`);
+  - `SIMS_TODAY` is gone;
+  - `World(conn, clock, config)`, with `world.clock` and `world.today`, and the verdict's details carry `clock`;
+  - `EnvDoors.reset(world)` and `world_clock()`: the latter replaces `world_today()` and reads
+    `{today, now, world}`;
+  - `foundry run --world`, checked before the lock;
+  - `world` in the log's first line, in `attempt.json` and in `foundry show`; the reset and `today` lines carry
+    the world and its `now`;
+  - spec v4, with `time`; the runner's unused `worldToday()` and its fixed `STAMP_TIME` removed;
+  - `label.py` compares the verifier's `clock` with the stamped time.
+- **Added beyond the plan:**
+  - the app reporting another world than the one reset to is INFRA, and no runner starts;
+  - the template comes along (owner, 2026-12-10), so its control stays identical to todo's: `sims_world` in its
+    schema, `worlds/w000.sql`, `/meta/today` from `sims_world`, the same compose mounts. 3.5's *The template
+    first* keeps the rest.
+- **w001** is hand-written from w000 (its header says how): ids +100, dates +101 days, clock Monday 2027-03-15
+  18:30. So todo/001's answer there is 105, 106 and 108. 3.4c's generator replaces it.
+- **Checks:**
+  - 317 Python, 61 env (12 new) and 75 runner tests pass; todo/001's gates pass unchanged on w000;
+  - `foundry run todo/001 --world w001` (glm-5.3) PASSes, completing 105, 106 and 108; the stamp is `Monday
+    2027-03-15 18:30:00`;
+  - the same on w000 PASSes as before (5 and 6, `Thursday 2026-12-03 10:00:00`);
+  - a reset takes about 30 ms (median of 20, both worlds).
+- **Not done here:** the pool stacks (`todo-s1`…`s4`) are stale until a batch or `stack up --recreate` restarts
+  them. Batches still run on w000 until 3.4d assigns worlds.
 
 ---
 
@@ -937,9 +983,9 @@ that Phases 5 and 6 build on.
   - 4–6 MCP tools, for example `list_events`, `create_event`, `update_event`, `delete_event`, `find_free_time`;
   - a page that refreshes live;
   - the template's control door, and `verify.toml`.
-- **The template first:** `envs/_template` gets 3.4's changes before the calendar is copied from it: the world's
-  clock (`sims_world`), worlds and reset by world, a place for the generator, the activity rows that name their
-  table, and the tools freeze rule. Then, as before, whatever building this app shows is missing.
+- **The template first:** `envs/_template` gets 3.4's remaining changes before the calendar is copied from it: a
+  place for the generator, the activity rows that name their table, and the tools freeze rule. (The world's clock
+  (`sims_world`), worlds and reset by world came in 3.4b.) Then, as before, whatever building this app shows is missing.
 - **The world's clock with a time of day** comes from the template. A calendar task such as "my next meeting"
   depends on the time: `/meta/today` returns the world's date and time, and the stamp, the tools and the verifier
   agree on it. One time zone for the whole world.
@@ -1187,3 +1233,5 @@ due date or done flag changes.
 | 2026-12-10 | 3.4a started. D10 (Appendix A redrafted: todo/002–011, the w000 additions, what the generator must place) and D18 (the data model and 14 tools; the page shows the new fields but doesn't edit them; task timestamps stay real time and hidden) decided |
 | 2026-12-10 | 3.4a: the page now does everything the tools can (create with every field; tags, reminders, subtasks; filters by status, priority and tag), at the owner's request; the deferred item for it is removed |
 | 2026-12-10 | 3.4a: the page redesigned at the owner's request: a top bar with the clock and New task (a dialog), a filter bar, read-only rows that open a task details panel, the activity column kept |
+| 2026-12-10 | 3.4a closed, after the owner looked at the page |
+| 2026-12-10 | 3.4b closed. Changed from the plan: `world.clock`, not `world.now` (the name was taken by `world.now(table)`); the spec's time is a `time` field beside `today`; the template's world mechanics moved here from 3.5 (owner); a world the app reports that isn't the one reset to is INFRA |

@@ -1,7 +1,7 @@
 """One attempt at a task, as Foundry control runs it (`uv run foundry run <task>`).
 
     0. the stack, locked by the caller               (src/foundry/stacks.py: one attempt per stack)
-    1. health, reset, the world's date               (control door and API; the token stays here)
+    1. health, reset to the world, its clock         (control door and API; the token stays here)
     2. runs/<attempt>/spec.json                      (everything the runner needs, no secret)
     3. the runner (the model loop; appends its lines, report last): by default a container on the
        env's agent network (src/foundry/container.py), or `node foundry/runner/run.ts` with --host
@@ -38,14 +38,14 @@ from typing import Any, Protocol, TypeVar
 
 from dotenv import dotenv_values
 
-from foundry.control import EnvDoors, Health
+from foundry.control import DEFAULT_WORLD, WORLD, EnvDoors, Health, WorldClock
 from foundry.events import EVENTS_FILE, EventLog, read_events, runner_report, summary
 from foundry.label import EXIT_CODE, Labelled, label
 from foundry.models import ModelChoice
 from foundry.provenance import HARNESS_DIR, env_hash, git_pin, harness_pin, harness_warnings
 from foundry.task import ROOT, Task, task_hash
 
-SPEC_VERSION = 3
+SPEC_VERSION = 4
 RUNNER_ENTRY = "foundry/runner/run.ts"
 TODAY_SOURCE = "GET /meta/today"
 DEFAULT_TIMEOUT_S = 1800.0
@@ -153,12 +153,23 @@ def check_attempt_id(attempt: str, task: Task, out_root: Path = ROOT / "runs") -
     return attempt
 
 
+def check_world(world: str, task: Task, root: Path = ROOT) -> str:
+    """A world for this task's env: a name like w007, and its file envs/<env>/worlds/<name>.sql.
+    Else a RunnerError, before any stack is touched."""
+    if not WORLD.match(world):
+        raise RunnerError(f"world {world!r}: a world is named w and three digits, like w007")
+    if not (root / "envs" / task.env / "worlds" / f"{world}.sql").is_file():
+        raise RunnerError(f"world {world}: envs/{task.env}/worlds/{world}.sql does not exist")
+    return world
+
+
 def build_spec(
     *,
     attempt: str,
     task: Task,
     choice: ModelChoice,
     today: str,
+    time: str,
     mcp_url: str,
     next_seq: int,
     model_url: str | None = None,
@@ -169,7 +180,9 @@ def build_spec(
         "attemptId": attempt,
         "task": {"id": task.id, "env": task.env, "hash": task.hash},
         "prompt": task.prompt,
+        # the world's date and local time of day: the runner stamps the model's turn with them
         "today": today,
+        "time": time,
         "model": choice.as_spec(),
         # the model proxy, for a remote model in a container; null: Bitdeer with the runner's own key
         "modelUrl": model_url,
@@ -262,9 +275,13 @@ def run_attempt(
     stack: dict[str, Any] | None = None,
     attempt: str | None = None,
     batch: dict[str, Any] | None = None,
+    world: str = DEFAULT_WORLD,
 ) -> AttemptResult:
     """`stack`: which stack the doors lead to, for the log (`{name, own, project, envHash}`,
     src/foundry/stacks.py); the caller holds its lock for the whole attempt.
+
+    `world`: the world the env is reset to (envs/<env>/worlds/<world>.sql); the app must then
+    report that world, or the attempt is INFRA.
 
     `attempt`: the attempt's id, when the caller named it (a batch does, checked with
     `check_attempt_id`); else a new one. `batch`: `{id, n}` when the attempt is entry n of a batch.
@@ -287,12 +304,14 @@ def run_attempt(
 
     on = f"\nstack: {stack['name']}" if stack else ""
     on += f"\nbatch: {batch['id']} #{batch['n']}" if batch else ""
+    on += f"\nworld: {world}"
     say(f"\n=== {task.id} ({_shown(choice)}) ===\nid: {attempt}{on}\nuser: {task.prompt}\n")
     header = _header(attempt, task, choice, place)
     if stack is not None:
         header["stack"] = stack
     if batch is not None:
         header["batch"] = batch
+    header["world"] = world
     # never refused, only said and recorded: the header holds commit, dirty and the pin
     for warning in harness_warnings(header["harness"]):
         say(f"! {warning}")
@@ -300,24 +319,32 @@ def run_attempt(
 
     post_health: Health | None = None
     verdict: dict[str, Any] | None = None
-    today: str | None = None
+    clock: WorldClock | None = None
     report: dict[str, Any] | None = None
 
     pre_health = doors.health()
     log.append("control", "health", {"when": "before", **pre_health.as_json()})
     if pre_health.ok:
-        reset = step("reset", lambda: doors.reset() or True)
+        reset = step("reset", lambda: doors.reset(world))
         log.append(
-            "control", "reset", {"ok": True} if reset else {"ok": False, "error": errors[-1]}
+            "control",
+            "reset",
+            {"ok": True, "world": reset.get("world"), "now": reset.get("now")}
+            if reset
+            else {"ok": False, "error": errors[-1]},
         )
         if reset:
-            today = step("world today", doors.world_today)
-            log.append(
-                "control",
-                "today",
-                {"today": today, "source": TODAY_SOURCE} | ({} if today else {"error": errors[-1]}),
-            )
-    if today:
+            clock = step("world clock", doors.world_clock)
+            read: dict[str, Any] = {"today": None, "source": TODAY_SOURCE}
+            if clock:
+                read |= {"today": clock.today, "now": clock.now, "world": clock.world}
+                if clock.world != world:
+                    errors.append(f"world: reset to {world}, but the app reports {clock.world}")
+                    clock = None  # the wrong world: no runner
+            if not clock:
+                read["error"] = errors[-1]
+            log.append("control", "today", read)
+    if clock:
         spec_file = folder / "spec.json"
         # the runner's first line comes right after runner-start
         next_seq = log.next_seq + 1
@@ -327,7 +354,8 @@ def run_attempt(
             attempt=attempt,
             task=task,
             choice=choice,
-            today=today,
+            today=clock.today,
+            time=clock.time,
             # the runner reaches mcp by its service name on the agent network, or by the host port
             mcp_url=doors.agent_mcp_url if place.in_container else doors.mcp_url,
             next_seq=next_seq,
@@ -389,7 +417,8 @@ def run_attempt(
         errors=errors,
         runner_reasons=[str(r) for r in (report or {}).get("infraReasons", [])],
         verdict=verdict,
-        today=today,
+        today=clock.today if clock else None,
+        now=clock.now if clock else None,
     )
     log.append("control", "label", {"label": labelled.label, "reasons": labelled.reasons})
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import datetime
 from typing import Any
 
 from .diff import Diff, Tables, _sort_key, diff_world, label, plain, show
@@ -293,14 +293,15 @@ def _first(row: Any) -> Any:
 
 
 class World:
-    """What a verifier sees: the seed, the current state, today, and check().
+    """What a verifier sees: the seed, the current state, the world's clock, and check().
 
     conn must be a read-only psycopg connection with dict rows (the control service makes it).
-    config is the environment's verify.toml.
+    clock is the loaded world's local date and time (its sims_world row): `world.clock`, and its
+    date as `world.today`. config is the environment's verify.toml.
     """
 
-    def __init__(self, conn: Any, today: date, config: Mapping[str, Any] | None = None) -> None:
-        self.conn, self.today = conn, today
+    def __init__(self, conn: Any, clock: datetime, config: Mapping[str, Any] | None = None) -> None:
+        self.conn, self.clock, self.today = conn, clock, clock.date()
         config = config or {}
         compare = config.get("compare", {})
         self.skip_tables: list[str] = list(compare.get("skip_tables", []))
@@ -367,6 +368,7 @@ class World:
             warnings=ev.warnings,
             details={
                 "today": self.today.isoformat(),
+                "clock": self.clock.isoformat(),
                 **{k: _plain_deep(v) for k, v in (details or {}).items()},
                 "expected": [repr(e) for e in expected],
                 "changes": [d.plain() for d in ev.diffs],

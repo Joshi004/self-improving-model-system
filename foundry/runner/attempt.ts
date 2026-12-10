@@ -152,7 +152,7 @@ export async function runAttempt(spec: Spec, options: AttemptOptions): Promise<R
   const harnessErrors: ErrorEvent[] = []
 
   try {
-    clock = await step('clock', async () => frozenClock(spec.today))
+    clock = await step('clock', async () => frozenClock(spec.today, spec.time))
     rounds = remote
       ? await step('model setup', async () =>
           openaiRound(remote, {
@@ -169,7 +169,7 @@ export async function runAttempt(spec: Spec, options: AttemptOptions): Promise<R
     const offered = bridge.report().tools
     if (offered) record('runner', 'tools', offered)
     if (clock && tools) {
-      say(`today: ${clock.today} (the env's), stamped ${localIso(clock.at)}`)
+      say(`today: ${clock.today} (the world's), stamped ${localIso(clock.at)}`)
       say(`tools: ${tools.map((t) => `${t.name}${t.defer ? ' (deferred)' : ''}`).join(', ')}\n`)
       const { now } = clock
       const harness = options.harness?.() ?? new Harness()

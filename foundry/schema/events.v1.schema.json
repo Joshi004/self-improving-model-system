@@ -233,6 +233,11 @@
                   }
                 }
               },
+              "world": {
+                "description": "The world the env was reset to (since 3.4b; absent in older logs, which ran on the seed, w000): envs/<env>/worlds/<world>.sql.",
+                "type": "string",
+                "pattern": "^w[0-9]{3}$"
+              },
               "model": {
                 "type": "object",
                 "required": [
@@ -339,6 +344,14 @@
               "ok": {
                 "type": "boolean"
               },
+              "world": {
+                "description": "The world loaded, as control's reply names it (since 3.4b).",
+                "type": "string"
+              },
+              "now": {
+                "description": "That world's local date and time, as control's reply gives it (since 3.4b).",
+                "type": "string"
+              },
               "error": {
                 "type": "string"
               }
@@ -372,6 +385,14 @@
                   "string",
                   "null"
                 ]
+              },
+              "now": {
+                "description": "The world's local date and time, YYYY-MM-DDTHH:MM:SS: the run is stamped with it (since 3.4b; older runs were stamped at 10:00).",
+                "type": "string"
+              },
+              "world": {
+                "description": "The world the app reports (since 3.4b).",
+                "type": "string"
               },
               "source": {
                 "type": "string"

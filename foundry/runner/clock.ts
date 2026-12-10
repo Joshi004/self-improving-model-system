@@ -1,13 +1,11 @@
-// One clock per attempt. An env's world has a fixed "today" (SIMS_TODAY); the harness stamps the user
-// turn with its clock ("[Current local time: ...]"). Left on the machine's clock, the model sees two
-// dates and the verdict depends on the day the test runs (notes04 §7). So the runner asks the env
-// for its date and hands the harness a clock frozen at that date (its `now` option).
+// One clock per attempt. Each world has its own date and time (its sims_world row, which the env's
+// API reports at GET /meta/today); the harness stamps the user turn with its clock ("[Current local
+// time: ...]"). Left on the machine's clock, the model sees two dates and the verdict depends on the
+// day the test runs (notes04 §7). So control reads the world's clock after the reset and puts it in
+// the spec (`today`, `time`), and the runner hands the harness a clock frozen at that instant (its
+// `now` option).
 
-const TIMEOUT_MS = 10_000
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-
-// the time of day every attempt is stamped with
-export const STAMP_TIME = '10:00:00'
 
 export interface FrozenClock {
   // the world's date, YYYY-MM-DD
@@ -17,30 +15,8 @@ export interface FrozenClock {
   readonly now: () => number
 }
 
-// The date the env's tools report (`GET /meta/today` on its API), so the stamp and the tools agree.
-export async function worldToday(apiUrl: string, timeoutMs = TIMEOUT_MS): Promise<string> {
-  const url = `${apiUrl}/meta/today`
-  let response: Response
-  try {
-    response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
-  } catch (err) {
-    throw new Error(`${url}: ${err instanceof Error ? err.message : String(err)}`)
-  }
-
-  if (!response.ok) {
-    throw new Error(`${url}: HTTP ${response.status}`)
-  }
-
-  const today = ((await response.json().catch(() => null)) as { today?: unknown } | null)?.today
-  if (typeof today !== 'string' || !ISO_DATE.test(today) || Number.isNaN(Date.parse(today))) {
-    throw new Error(`${url}: expected {"today": "YYYY-MM-DD"}, got ${JSON.stringify(today)}`)
-  }
-
-  return today
-}
-
 // Local time, so the stamp reads that date and hour on any machine; only its UTC offset varies.
-export function frozenClock(today: string, time = STAMP_TIME): FrozenClock {
+export function frozenClock(today: string, time: string): FrozenClock {
   const at = new Date(`${today}T${time}`).getTime()
   if (!ISO_DATE.test(today) || Number.isNaN(at)) {
     throw new Error(`not a date and time: ${today}T${time}`)

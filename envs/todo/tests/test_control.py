@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import httpx
 import pytest
-from conftest import CONTROL_URL
+from conftest import CONTROL_URL, WORLDS
 
 TASK = "todo/001"
 
@@ -46,6 +46,60 @@ def test_reset_restores_the_seed(api, control):
     assert api.get("/tasks/1").json()["tags"] == ["finance", "urgent"]
     assert api.get("/meta/today").json()["world"] == "w000"
     assert api.get("/activity").json() == []
+
+
+def test_reset_without_a_world_loads_w000_and_names_it(control):
+    r = control.post("/reset")
+    assert r.status_code == 200
+    assert r.json() == {"status": "reset", "world": "w000", "now": "2026-12-03T10:00:00"}
+
+
+def test_reset_loads_the_world_it_is_given(api, control):
+    reply = control.post("/reset", json={"world": "w001"}).json()
+    clock = api.get("/meta/today").json()
+    assert clock["world"] == reply["world"] == "w001"
+    assert clock["now"] == reply["now"]
+    # and back: a reset without a world is w000 again
+    control.post("/reset").raise_for_status()
+    assert api.get("/meta/today").json()["world"] == "w000"
+
+
+@pytest.mark.parametrize("world", ["w1", "w0001", "W001", "../w000", "seed", ""])
+def test_reset_refuses_a_bad_world_name(control, world):
+    assert control.post("/reset", json={"world": world}).status_code == 422
+
+
+def test_reset_refuses_an_unknown_world(control):
+    r = control.post("/reset", json={"world": "w999"})
+    assert r.status_code == 404
+    assert "w999" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("world", WORLDS)
+def test_every_world_loads_and_takes_new_rows(api, control, world):
+    """A world that forgets to move its id sequences (setval) fails here, on the first new row."""
+    reply = control.post("/reset", json={"world": world})
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["world"] == world
+    assert api.get("/meta/today").json()["world"] == world
+    ids = [t["id"] for t in api.get("/tasks").json()]
+    task = api.post("/tasks", json={"title": "A new task", "list": "Home"})
+    assert task.status_code == 201, task.text
+    assert task.json()["id"] > max(ids, default=0)
+    subtask = api.post(f"/tasks/{task.json()['id']}/subtasks", json={"title": "A new step"})
+    assert subtask.status_code == 201, subtask.text
+    verdict = control.post("/verify", json={"task": TASK}).json()
+    assert verdict["details"]["today"] == reply.json()["now"][:10]
+    assert verdict["details"]["clock"] == reply.json()["now"]
+
+
+def test_the_verifier_gets_the_loaded_worlds_clock(api, control):
+    control.post("/reset", json={"world": "w001"}).raise_for_status()
+    details = control.post("/verify", json={"task": TASK}).json()["details"]
+    assert details["today"] == "2027-03-15"
+    assert details["clock"] == "2027-03-15T18:30:00"
+    # todo/001 on w001: Water the plants (due the day before) is overdue there too
+    assert details["targets"] == [105, 106, 108]
 
 
 def test_reset_snapshots_every_table(api, control):

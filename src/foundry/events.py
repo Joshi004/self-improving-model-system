@@ -188,7 +188,8 @@ def summary(events: list[Event]) -> dict[str, Any]:
     entry = model.get("entry") or {}
     remote = entry.get("type") == "remote"
     run = start.get("run") or {}
-    today = line_data(first_line(events, "control", "today")).get("today")
+    read = line_data(first_line(events, "control", "today"))
+    today = read.get("today")
     health = {
         line_data(e).get("when"): {k: v for k, v in line_data(e).items() if k != "when"}
         for e in events
@@ -231,9 +232,12 @@ def summary(events: list[Event]) -> dict[str, Any]:
             else None
         ),
         "prompt": start.get("prompt"),
-        # the date the user turn was stamped with: the env's today, never the machine's clock
+        # the date the user turn was stamped with: the env's today, never the machine's clock;
+        # since 3.4b also the world's local date and time it was stamped at (`now`)
         "clock": (
-            {"today": today, "stampedAt": clock.get("stampedAt"), "source": "GET /meta/today"}
+            {"today": today}
+            | ({"now": read["now"]} if "now" in read else {})
+            | {"stampedAt": clock.get("stampedAt"), "source": "GET /meta/today"}
             if today
             else None
         ),
@@ -249,6 +253,8 @@ def summary(events: list[Event]) -> dict[str, Any]:
         "stack": start.get("stack"),
         # the batch the attempt was run in (since 3.2; absent in older logs): {id, n}
         "batch": start.get("batch"),
+        # the world the env was reset to (since 3.4b; absent in older logs, which ran on the seed)
+        "world": start.get("world"),
         "startedAt": start_line.get("t") if start_line else None,
         "durationMs": _ms_between(start_line, label_line),
         "label": line_data(label_line).get("label"),

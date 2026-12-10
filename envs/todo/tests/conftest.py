@@ -1,8 +1,9 @@
 """Tests run against a running stack: `docker compose up -d --build` in envs/todo first.
-After a change to db/ (the schema or the seed), `docker compose down -v` before it: Postgres loads
-them only into an empty volume, so a running stack keeps the old schema.
+After a change to db/schema.sql or worlds/w000.sql, `docker compose down -v` before it: Postgres
+loads them only into an empty volume, so a running stack keeps the old schema.
 
-Each test starts from a freshly reset world (through the control door).
+Each test starts from a freshly reset world (through the control door): w000, unless it resets to
+another one itself.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import pytest
 from dotenv import dotenv_values
 
 ENV_DIR = Path(__file__).resolve().parents[1]
+WORLDS = sorted(p.stem for p in (ENV_DIR / "worlds").glob("w[0-9][0-9][0-9].sql"))
 CONFIG = {
     **dotenv_values(ENV_DIR / ".env.example"),
     **dotenv_values(ENV_DIR / ".env"),

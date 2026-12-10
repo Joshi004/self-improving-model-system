@@ -24,7 +24,7 @@ from foundry.attempt import (
     run_attempt,
     runner_env,
 )
-from foundry.control import ControlError, Health
+from foundry.control import ControlError, Health, WorldClock
 from foundry.events import EVENTS_FILE, EventLog, read_events, validate
 from foundry.models import ModelChoice, choose_model
 from foundry.provenance import HARNESS_DIR, git_pin, harness_pin, harness_warnings
@@ -32,6 +32,8 @@ from foundry.task import Task, load_task
 
 TOKEN = "s3cret-control-token-4711"
 HEALTHY = Health(ok=True, services={"db": "ok", "backend": "ok", "mcp": "ok"})
+W000 = WorldClock(today="2026-12-03", time="10:00:00", world="w000")
+W001 = WorldClock(today="2027-03-15", time="18:30:00", world="w001")
 DOWN = Health(ok=False, services=None, error="ConnectError: Connection refused")
 REMOTE = ModelChoice(
     name="glm-5.3-flash",
@@ -64,24 +66,30 @@ class FakeDoors:
     mcp_url: str = "http://localhost:8100/mcp"
     agent_mcp_url: str = "http://mcp:8000/mcp"
     token: str = TOKEN
+    # the world the app reports after any reset, and the clock the verifier is given
+    clock: WorldClock = W000
+    verifier_clock: str | None = None
     calls: list[str] = field(default_factory=list)
+    worlds: list[str] = field(default_factory=list)
 
     def health(self) -> Health:
         self.calls.append("health")
         return self.health_before if self.calls.count("health") == 1 else self.health_after
 
-    def reset(self) -> None:
+    def reset(self, world: str = "w000") -> dict[str, Any]:
         self.calls.append("reset")
+        self.worlds.append(world)
+        return {"status": "reset", "world": world, "now": self.clock.now}
 
-    def world_today(self) -> str:
-        self.calls.append("today")
-        return "2026-12-03"
+    def world_clock(self) -> WorldClock:
+        self.calls.append("clock")
+        return self.clock
 
     def verify(self, task_id: str) -> dict[str, Any]:
         self.calls.append("verify")
         if self.verify_error:
             raise ControlError(self.verify_error)
-        details = {"today": "2026-12-03"}
+        details = {"today": self.clock.today, "clock": self.verifier_clock or self.clock.now}
         return {
             "task": task_id,
             "passed": self.passed,
@@ -121,7 +129,7 @@ class FakeRunner:
         self.proxy = proxy
         log = EventLog(spec.parent / EVENTS_FILE, next_seq=self.spec["log"]["nextSeq"])
         start = {
-            "spec": 3,
+            "spec": 4,
             "attemptId": self.spec["attemptId"],
             "node": "v24",
             "platform": "darwin",
@@ -139,7 +147,10 @@ class FakeRunner:
                 "infraReasons": self.infra_reasons,
                 "toolCalls": 3,
                 "toolsHash": "sha256:tools",
-                "clock": {"today": "2026-12-03", "stampedAt": "2026-12-03T10:00:00+00:00"},
+                "clock": {
+                    "today": self.spec["today"],
+                    "stampedAt": f"{self.spec['today']}T{self.spec['time']}+00:00",
+                },
                 "startedAt": "2026-12-09T10:00:00.000Z",
                 "durationMs": 5,
                 "bridge": {
@@ -164,6 +175,7 @@ def attempt(
     said: list[str] | None = None,
     place: Placement = HOST,
     task: Task | None = None,
+    world: str = "w000",
 ):
     return run_attempt(
         task or load_task("todo/001"),
@@ -174,6 +186,7 @@ def attempt(
         environ=SHELL,
         out_root=tmp_path,
         say=(said.append if said is not None else lambda _line: None),
+        world=world,
     )
 
 
@@ -181,13 +194,16 @@ def test_a_clean_attempt_passes_and_records_everything(tmp_path: Path) -> None:
     doors, runner = FakeDoors(), FakeRunner()
     result = attempt(tmp_path, doors, runner)
     assert (result.labelled.label, result.exit_code) == ("PASS", 0)
-    assert doors.calls == ["health", "reset", "today", "health", "verify"]
+    assert doors.calls == ["health", "reset", "clock", "health", "verify"]
+    assert doors.worlds == ["w000"], "no world given: w000"
 
     summary = json.loads((result.dir / "attempt.json").read_text())
     task = load_task("todo/001")
     assert summary["taskHash"] == task.hash
     assert summary["toolsHash"] == "sha256:tools"
     assert summary["clock"]["today"] == "2026-12-03"
+    assert summary["clock"]["now"] == "2026-12-03T10:00:00"
+    assert summary["world"] == "w000"
     assert summary["modelChoice"] == {"name": "glm-5.3-flash", "type": "remote", "source": "config"}
     assert summary["model"] == "Qwen3.5-2B-Q4_K_M"
     assert summary["runner"]["exitCode"] == 0
@@ -242,6 +258,59 @@ def test_a_batch_attempt_keeps_its_given_id_and_records_its_batch(tmp_path: Path
     assert f"batch: {ref['id']} #37" in said[0]
     shown = show.render(trajectory.load(str(result.dir)), color=False)
     assert f"{ref['id']}  #37" in shown
+
+
+def test_the_world_is_reset_to_stamped_and_recorded(tmp_path: Path) -> None:
+    doors, runner = FakeDoors(clock=W001), FakeRunner()
+    said: list[str] = []
+    result = attempt(tmp_path, doors, runner, said=said, world="w001")
+    assert result.labelled.label == "PASS"
+    assert doors.worlds == ["w001"]
+    # the runner stamps the model's turn with the world's date and time
+    assert (runner.spec["today"], runner.spec["time"]) == ("2027-03-15", "18:30:00")
+    log = result.dir / EVENTS_FILE
+    assert validate(log) == []
+    events = read_events(log)
+    assert events[0]["data"]["world"] == "w001"
+    reset = next(e for e in events if e["kind"] == "reset")["data"]
+    assert reset == {"ok": True, "world": "w001", "now": "2027-03-15T18:30:00"}
+    read = next(e for e in events if e["kind"] == "today")["data"]
+    assert read == {
+        "today": "2027-03-15",
+        "now": "2027-03-15T18:30:00",
+        "world": "w001",
+        "source": "GET /meta/today",
+    }
+    summary = json.loads((result.dir / "attempt.json").read_text())
+    assert summary["world"] == "w001"
+    assert summary["clock"]["now"] == "2027-03-15T18:30:00"
+    assert "world: w001" in said[0]
+    shown = show.render(trajectory.load(str(result.dir)), color=False)
+    assert re.search(r"world\s+w001", shown)
+    assert "2027-03-15 18:30:00 (GET /meta/today)" in shown
+
+
+def test_an_app_on_another_world_than_the_reset_is_infra_and_runs_nothing(tmp_path: Path) -> None:
+    # the reset said w001, but the app's tools would show the model w000
+    doors, runner = FakeDoors(clock=W000), FakeRunner()
+    result = attempt(tmp_path, doors, runner, world="w001")
+    assert result.labelled.label == "INFRA"
+    assert "world: reset to w001, but the app reports w000" in result.labelled.reasons
+    assert runner.spec is None, "no runner on the wrong world"
+    assert doors.calls == ["health", "reset", "clock"]
+    log = result.dir / EVENTS_FILE
+    assert validate(log) == []
+    read = next(e for e in read_events(log) if e["kind"] == "today")["data"]
+    assert read["world"] == "w000" and read["error"].startswith("world: reset to w001")
+
+
+def test_a_verifier_on_another_time_of_day_is_infra(tmp_path: Path) -> None:
+    doors = FakeDoors(verifier_clock="2026-12-03T09:00:00")
+    result = attempt(tmp_path, doors, FakeRunner())
+    assert result.labelled.label == "INFRA"
+    assert result.labelled.reasons == [
+        "clock: run stamped 2026-12-03T10:00:00, verifier used 2026-12-03T09:00:00"
+    ]
 
 
 def test_a_log_without_a_stack_still_validates(tmp_path: Path) -> None:
@@ -315,12 +384,12 @@ def test_the_spec_carries_the_task_and_model(tmp_path: Path) -> None:
     spec = runner.spec
     assert spec["task"] == {"id": "todo/001", "env": "todo", "hash": task.hash}
     assert spec["prompt"] == task.prompt
-    assert spec["today"] == "2026-12-03"
+    assert spec["today"] == "2026-12-03" and spec["time"] == "10:00:00"
     assert spec["tools"] == list(task.tools)
     assert spec["run"] == {"defer": True, "maxToolRounds": 10}
     assert spec["mcp"] == {"name": "todo", "url": "http://localhost:8100/mcp"}
     assert spec["model"] == REMOTE.as_spec()
-    assert spec["v"] == 3 and spec["log"] == {"nextSeq": 5}
+    assert spec["v"] == 4 and spec["log"] == {"nextSeq": 5}
     # on the host the runner sends to Bitdeer itself, with the key in its environment
     assert spec["modelUrl"] is None and runner.proxy is None
 

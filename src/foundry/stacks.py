@@ -15,9 +15,9 @@ A pooled stack (`<env>-sN`) is started by Foundry with:
   - SIMS_IMAGE_TAG: the env hash, so the env's images are built once and shared by its stacks;
   - SIMS_ENV_HASH: the same hash, kept as the control container's `sims.env-hash` label. A stack whose
     label differs from the env code on disk is stale: `foundry run` refuses it.
-The control token and SIMS_TODAY still come from envs/<env>/.env, which compose reads itself.
+The control token still comes from envs/<env>/.env, which compose reads itself.
 
-Stacks are reused (D2): reset before each attempt puts the database back to the seed, the lock keeps
+Stacks are reused (D2): reset before each attempt loads the attempt's world afresh, the lock keeps
 two attempts off one stack, and the runner is removed before verify (src/foundry/container.py).
 
 The lock is a file per stack in .foundry/locks/, held with flock by the `foundry run` that uses the

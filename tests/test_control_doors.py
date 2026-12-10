@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
 import pytest
 
-from foundry.control import ControlError, EnvDoors
+from foundry.control import ControlError, EnvDoors, WorldClock
 
 TOKEN = "s3cret-control-token"
 
@@ -99,14 +100,16 @@ def test_the_token_goes_on_reset_and_verify_only() -> None:
         if request.url.path == "/verify":
             return httpx.Response(200, json={"task": "todo/001", "passed": True, "reasons": []})
         if request.url.path == "/meta/today":
-            return httpx.Response(200, json={"today": "2026-12-03"})
+            return httpx.Response(200, json=W007_CLOCK)
+        if request.url.path == "/reset":
+            return httpx.Response(200, json={"status": "reset", **json.loads(request.content)})
         return httpx.Response(200, json={"status": "ok"})
 
     d, seen = doors(answer)
     d.health()
-    d.reset()
+    assert d.reset("w007")["world"] == "w007"
     assert d.verify("todo/001")["passed"] is True
-    assert d.world_today() == "2026-12-03"
+    assert d.world_clock() == WorldClock(today="2027-01-04", time="07:15:00", world="w007")
     sent = {r.url.path: r.headers.get("authorization") for r in seen}
     assert sent == {
         "/health": None,
@@ -114,6 +117,32 @@ def test_the_token_goes_on_reset_and_verify_only() -> None:
         "/verify": f"Bearer {TOKEN}",
         "/meta/today": None,
     }
+
+
+W007_CLOCK = {"today": "2027-01-04", "now": "2027-01-04T07:15:00", "world": "w007"}
+
+
+def test_reset_names_its_world_and_w000_by_default() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        world = json.loads(request.content)["world"]
+        return httpx.Response(200, json={"status": "reset", "world": world, "now": "x"})
+
+    d, seen = doors(answer)
+    d.reset()
+    d.reset("w012")
+    assert [json.loads(r.content) for r in seen] == [{"world": "w000"}, {"world": "w012"}]
+
+
+def test_a_reset_that_loads_another_world_is_an_error() -> None:
+    d, _ = doors(lambda r: httpx.Response(200, json={"status": "reset", "world": "w000"}))
+    with pytest.raises(ControlError, match="asked for world w003"):
+        d.reset("w003")
+
+
+def test_the_world_clock_gives_the_time_of_day_and_now() -> None:
+    d, _ = doors(lambda r: httpx.Response(200, json=W007_CLOCK))
+    clock = d.world_clock()
+    assert clock.now == "2027-01-04T07:15:00" and clock.time == "07:15:00"
 
 
 def test_a_refused_reset_or_a_bad_verdict_is_an_error() -> None:
@@ -125,8 +154,22 @@ def test_a_refused_reset_or_a_bad_verdict_is_an_error() -> None:
         d.verify("todo/001")
 
 
-@pytest.mark.parametrize("body", [{"today": "03/12/2026"}, {"today": "2026-13-40"}, {}, []])
-def test_world_today_refuses_anything_but_a_date(body) -> None:
+@pytest.mark.parametrize(
+    "body",
+    [
+        {**W007_CLOCK, "today": "03/12/2026"},
+        {**W007_CLOCK, "today": "2027-13-40"},
+        {"today": "2026-12-03"},  # before 3.4b: a date only
+        {**W007_CLOCK, "now": "2027-01-04 07:15"},
+        {**W007_CLOCK, "now": "2027-01-04T25:15:00"},
+        {**W007_CLOCK, "now": "2027-01-05T07:15:00"},  # another day than `today`
+        {**W007_CLOCK, "world": "seed"},
+        {**W007_CLOCK, "world": None},
+        {},
+        [],
+    ],
+)
+def test_the_world_clock_refuses_anything_but_a_date_a_time_and_a_world(body) -> None:
     d, _ = doors(lambda r: httpx.Response(200, json=body))
     with pytest.raises(ControlError, match="expected"):
-        d.world_today()
+        d.world_clock()
