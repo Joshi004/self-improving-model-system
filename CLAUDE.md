@@ -21,6 +21,9 @@ The phase in progress has a zoomed-in implementation plan in `docs/implementatio
 `phase-3.md`). Follow its *How to use this document* section. These files are temporary: deleted when their phase
 closes. `phase-2.5.md` (the Foundry UI) is deferred: kept, but don't work on it unless asked.
 
+`docs/deferred.md` lists what we chose not to do yet. When something is deferred during the work (a feature, a
+scope cut, a known gap), add a line there. At the start of each phase, check it for items that now belong in it.
+
 Code layout:
 - `foundry/runner/`: Foundry's runner (TypeScript, Node 24.23 from `.nvmrc`). It imports the harness by relative
   path (`../../vendor/qvac-harness/...`), not as a package. Tests: `node --test foundry/runner/test/*.test.ts`.

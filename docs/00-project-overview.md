@@ -343,6 +343,7 @@ or run alongside this one is still open.
 | `docs/02-learning-mode-agreement.md` | How we work: Claude builds and explains; you own verifiers and evaluation. |
 | `docs/03-trajectory-framework-plan.md` | **The current plan**, phase by phase, with a change log. |
 | `docs/implementation/` | The zoomed-in plan of the phase in progress (Phase 3's will be `phase-3.md`). Temporary: deleted when its phase closes. `phase-2.5.md`, the Foundry UI, is deferred and kept there. |
+| `docs/deferred.md` | What we chose not to do yet, with why and when to look again. A line is added whenever something is deferred. |
 | `notes/notes01.md` | Background: the goal, H Company's task factory, how the harness works, distillation ideas. |
 | `notes/notes02.md` | The harness inside SIMS, the toolchain, environment design, MCP. |
 | `notes/notes03.md` | Phase 1: the to-do app, why the bridge, the verifier structure, first results. |

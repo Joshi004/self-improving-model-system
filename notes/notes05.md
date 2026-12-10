@@ -1,6 +1,7 @@
 # Notes 05: Phase 3 (stacks, batches and the first task set)
 
-Phase 3's notes. Each section is added as its sub-phase closes (see `docs/implementation/phase-3.md`).
+Phase 3's notes. Each section is added as its sub-phase closes (see `docs/implementation/phase-3.md`); §2 was
+written when 3.4 was planned, and 3.4's results are added to it when it closes.
 
 ## 1. The platform line (sub-phase 3.0)
 
@@ -97,3 +98,179 @@ kept: no `platform` option is passed, and the harness is not changed.
 - Considered and not taken now: declaring the student's deployment platforms, varied across attempts. It would be
   sound for MCP-only tasks, but not for later task kinds, and it can be revisited before Phase 7 builds training
   data.
+
+## 2. Start states and task checks (design for 3.4)
+
+2026-12-10. Why one seed per app is not enough, how others vary start states and check their tasks, what SIMS
+does about it (worlds, reference and wrong solutions, the gate), and the decisions (D6, D9, D15, D16, D17).
+
+### 2.1 Where we started
+
+- **One seed per app.** `envs/todo/db/seed.sql` holds 15 tasks with fixed ids and dates, and every reset loads it.
+  Every attempt of every task starts from the same rows.
+- **One date.** "Today" is `SIMS_TODAY` = 2026-12-03, read once by the backend and by control. The runner stamps
+  every prompt "Thursday 2026-12-03 10:00:00".
+- **Gates tied to the seed.** todo/001's `gates.json` sends steps with fixed ids (5, 6, 7, 9) through the backend
+  API, so its gates can only run on this seed.
+- **The runner's exact tool match.** The bridge requires the env's tools to equal the task's allowlist
+  (`foundry/runner/bridge.ts`), so the env can't offer a tool that some task doesn't list.
+
+Two risks follow:
+- **For training data:** a student trained on many trajectories that start from the same rows and the same date
+  can learn the rows (the ids, which task is overdue) and the date, instead of looking them up. Looking them up is
+  what tasks like todo/001 are meant to teach.
+- **For verifiers:** a verifier mistake that the one seed happens not to expose passes every gate. todo/001's gates
+  catch "due today counts as overdue" only because the seed has a Home task due today.
+
+### 2.2 How others handle it
+
+From papers read on 2026-12-10. Each number below was checked against the paper's text.
+
+**Start states.**
+- **Hand-written generators that vary a base state.** AppWorld (arXiv 2407.18901): each task's database is "a
+  task-specific copy of Base DB suitably modified", made by a scenario generator with Setup, Evaluation and Solution
+  programs, and "we ensure that Setup-generated tasks pass Evaluation when running its Validation Solution"; 750
+  tasks. Its evaluation checks the expected changes and "collateral damage", with some changes explicitly allowed.
+  WorkArena (arXiv 2403.07718): human-designed templates filled with pre-defined values, 19,912 task instances; a
+  task can implement an oracle, `cheat()`.
+- **Tasks composed from parts.** τ²-bench (arXiv 2506.07982) builds its telecom tasks from subtasks, each with
+  initialisation, solution and assertion functions: 2,285 combinations, subsampled to 114. "We also verify that the
+  task is not resolved until all solution functions are applied."
+- **Start states written by an LLM, then checked by running something.**
+  - Agent World Model (arXiv 2602.10090): an LLM writes each environment's SQLite schema and data; 1,000
+    environments and 10,000 tasks.
+  - EnvScaler (arXiv 2601.05808): an LLM generates each scenario's initial state; 191 environments kept of 266.
+  - ScaleEnv (arXiv 2602.06820): the state is built per task, and the task's tool chain is executed on it "to ensure
+    task feasibility"; then distractor records are added.
+  - DeepSeek-V3.2 (arXiv 2512.02556): an agent proposes a task on the current database "along with its solution and
+    verification functions". The solution "cannot call other functions or directly access the database, ensuring
+    the task can only be solved through the tool interface". Only tasks with non-zero pass@100 are kept: 1,827
+    environments, 4,417 tasks.
+- **Procedural.** RandomWorld (arXiv 2506.11045) generates tools and tasks by code and discards the environments an
+  LLM could not solve (about 60% kept). It calls AppWorld's 750 hand-written tasks "severely limited".
+- In every case the start state is made first and checked (by a solution, an execution or a pass rate) before an
+  agent is trained or measured on it. None of these generates a start state during an attempt.
+
+**Evidence that one start state hurts.** It is thin, and none of it is about one database in a tool-use app:
+- Agent World Model: "Training on 10 environments leads to severe performance degradation, likely due to
+  overfitting to the limited distribution"; 100 and then 526 environments improved results.
+- ScaleEnv: "restricting the agent to the minimal environment state encourages overfitting".
+- SWE-smith (arXiv 2504.21798): an "approximately logarithmic relation" between performance and the number of
+  repositories, and at most 3 trajectories per task instance, because more of the easier ones degraded the model.
+- The closest measured case is about checking, not memorising. "Single-Database Rewards Are Hackable" (arXiv
+  2611.34363, text-to-SQL): 29.2% of realistic buggy queries pass a check on one database with 50 customers, against
+  0.8% at 500. Checking on hidden generated copies cut rewarded hacks from 54.1% to 1.9%, and rejected none of 2,847
+  correct queries.
+- We found no study that compares one fixed start state with varied ones for tool-use agents.
+
+**Tasks that pass without being done, and verifiers that let things through.**
+- "Establishing Best Practices for Building Rigorous Agentic Benchmarks" (arXiv 2507.02825): an agent that returns
+  empty responses scores 38% on τ-bench's airline tasks, because for those tasks success is defined as leaving the
+  environment unchanged. Its checklist asks for an automatic oracle solver, and for isolating the agent from the
+  ground truth.
+- "Finding Side-Effect Loopholes in AppWorld and WorkArena Verifiers" (arXiv 2610.09142): correct runs edited to
+  make an extra change still passed. AppWorld's tests passed a duplicate write in all six tasks of two templates;
+  WorkArena passed all 36 runs that filled an unrequested field. Planted omissions and wrong values were caught.
+- "Hardening Agent Benchmarks with Adversarial Hacker-Fixer Loops" (arXiv 2606.08960): 323 of 1,968 terminal tasks
+  (16%) could be hacked from the task description alone. A loop of a hacker model and a fixer brought the attack
+  rate on a held-out set of known exploits from 62% to 0%.
+- Reward Hacking Benchmark (arXiv 2605.02964): hardening the environment (randomised intermediate outputs, explicit
+  step verification, hardened evaluation boundaries, less file access) cut exploits from 6.5% to 0.8%, with task
+  success unchanged (83.2% against 82.8%).
+- ARE (arXiv 2509.17158): during RL the agent learned "to embed strings representing increasingly complex code in
+  write tool calls" to fool an LLM judge; a task-agnostic style check fixed it. ScaleEnv avoids LLM judges for this
+  reason and checks the final database by rules, as SIMS does.
+
+### 2.3 What it means for SIMS
+
+**Worlds.**
+- A world is one start state of an env: every row a reset loads, with the world's own date and time (a `sims_world`
+  table). It is a file, `envs/<env>/worlds/wNNN.sql`.
+- `w000` is hand-written: today's seed, grown in 3.4a without changing todo/001's answer. The others come from the
+  env's generator. The generator is code the env owns, so, like the env, it is the owner's. From a world number it
+  always makes the same world, and its output is committed, so a world changes only through a visible diff.
+- The generator varies what doesn't change a task's meaning:
+  - ids;
+  - titles and notes, from word lists the owner reviews;
+  - how many tasks each list has;
+  - due dates, relative to the world's today, and the date and time themselves;
+  - done, priority, tags, subtasks, reminders.
+
+  List names stay fixed, because the tools name them.
+- Situations such as "due today" happen by chance. So some worlds have no trap for a given task, as in real use.
+  They stay usable, with a label.
+- Worlds are not made at run time, and not by an LLM. A world made during an attempt could not be checked or
+  repeated, and nothing would tell us whether the task was already done in it. An LLM may write the word lists;
+  code assembles the worlds.
+
+**Reference and wrong solutions.** Each task gets a `solution.py`:
+- `solve(tools)` is the reference solution. It is a short program that does the task through the task's allowed
+  MCP tools, the model's own interface, and decides what to do from what the tools return, so it works on any
+  world. When it PASSes on a world, that shows two things: the task can be done with the tools the model is
+  offered, and the verifier agrees with a correct solution. AppWorld's Solution programs, WorkArena's `cheat()`,
+  τ²-bench's solution functions and DeepSeek-V3.2's tools-only solutions are the same idea.
+- `wrong_<trap>(tools)` functions are plausible misreadings of the prompt, written the same way. For todo/001: "due
+  today counts as overdue", and "any list, not only Home".
+  - Where a wrong solution FAILs, the world has that trap. Where it PASSes, the world can't tell that misreading
+    from the right reading.
+  - The comparison is by end state, so a misreading that changes nothing drops out by itself. Completing a task
+    that is already done is an example.
+- The same author writes the verifier and the solutions, so both can share one misunderstanding of the prompt. The
+  teacher's quick batch reads the prompt fresh, and the owner reviews. A second model writing the reference from
+  the prompt alone is left for the Phase 5 task factory.
+
+**The gate (D16).** `foundry gate` runs a task's hand gates on w000. Then, on every world:
+1. reset;
+2. verify the untouched world;
+3. run the reference;
+4. verify;
+5. then each wrong solution the same way.
+
+It writes `worlds.json`:
+- the worlds the task may use, and those left out and why;
+- the traps of each world;
+- flags for the owner;
+- the hashes it was computed from.
+
+Batches pick each attempt's world from it.
+
+**Later doors.** The design holds for a browser on the app's page and for bash, without building either now:
+1. The verifier reads the world through control, never through the model's channel, so it doesn't matter which
+   door the model used.
+2. A world is everything reset restores. For file or bash tasks that later includes the files in `/workspace`.
+3. The env defines its doors and freezes them, as with the MCP tools. For the page, every backend action is also
+   available in the page; for bash, it is what the container offers. Tasks choose among them (`doors:` in
+   `task.yaml`).
+4. What the model can reach is set by the network, not by trust:
+   - the database and control stay off the agent network;
+   - the backend gets a token before the first `exec` task (already planned for Phase 5);
+   - task files, solutions and worlds are never mounted into the runner.
+5. A reference solution for a page task goes through the backend API, because scripted clicking breaks easily.
+   Whether the page can do the task is covered by rule 3 and by the teacher's runs.
+
+### 2.4 Decisions
+
+Decided by the owner on 2026-12-10:
+- **D6, start states:** many worlds per env, made ahead of time by its generator. Each task lists the worlds it
+  fits. Traps are labels, not filters.
+- **D9, tools:** the to-do app gains reopen, tags, subtasks and reminders with a time, and then its tool list is
+  frozen. In Phase 3 a missing tool can still be added with the owner's OK. A later task pipeline never adds tools.
+- **D15, in part:** dates relative to the world's today, and today with a time, varying per world.
+- **D16, gate rules:**
+  1. The hand gates pass on w000.
+  2. On every world a task uses, the untouched world FAILs and the reference PASSes.
+     - A world is left out quietly only when every reason the reference FAILs is a `setup error`.
+     - A `missing:` or `unexpected:` reason stops the gate for the owner.
+  3. Wrong solutions label traps, and one that PASSes on every world is flagged.
+  4. At least 10 usable worlds out of 50.
+- **D17:** no difficulty levels. Pass rates per task × model take their place.
+
+Considered and not taken now:
+- start states made by an LLM at run time (above);
+- per-task setup steps that add the rows a task needs, as AppWorld does: kept as a fallback for a task that needs
+  something rare;
+- for the Phase 5 task factory:
+  - near misses generated by changing the reference's steps;
+  - a hacker model that tries to PASS without doing the task;
+  - a second model writing the reference;
+  - prompt slots for items as well as dates.
