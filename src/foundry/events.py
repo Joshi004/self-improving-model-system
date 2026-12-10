@@ -245,6 +245,8 @@ def summary(events: list[Event]) -> dict[str, Any]:
         "harness": start.get("harness"),
         "image": start.get("image"),
         "imageId": start.get("imageId"),
+        # which stack the attempt ran on (since 3.1; absent in older logs): {name, own, project, envHash}
+        "stack": start.get("stack"),
         "startedAt": start_line.get("t") if start_line else None,
         "durationMs": _ms_between(start_line, label_line),
         "label": line_data(label_line).get("label"),

@@ -1,6 +1,6 @@
 # Phase 3 implementation: stacks, batches and the first task set
 
-**Status:** in progress. 3.0 closed (2026-12-10). D1 decided; D2–D15 are open, each with a recommendation.
+**Status:** in progress. 3.0 and 3.1 closed (2026-12-10). D1–D3 decided; D4–D15 are open, each with a recommendation.
 
 **What this is:** the zoomed-in plan for Phase 3 of `docs/03-trajectory-framework-plan.md`, split into sub-phases
 (3.0 to 3.9) that are built and closed one after another.
@@ -78,7 +78,7 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | Sub-phase | What | Size | Needs you | Status |
 |---|---|---|---|---|
 | 3.0 | Platform line: research what the harness's `platform` setting controls | S | decide D1 (any time before 3.7) | ✅ |
-| 3.1 | Stacks: several copies of an env; `foundry run --stack`; one attempt per stack | M | D2, D3 | ⬜ |
+| 3.1 | Stacks: several copies of an env; `foundry run --stack`; one attempt per stack | M | D2, D3 | ✅ |
 | 3.2 | Batches: `foundry batch run`, parallel attempts, the batch record, retry, resume | M | D4, D5 | ⬜ |
 | 3.3 | Report and sample: pass rates per task × model; picking attempts to read | S | — | ⬜ |
 | 3.4 | To-do tasks: about 9 new ones, each checked with a quick batch | L | D6–D10; sign off each verifier | ⬜ |
@@ -108,8 +108,8 @@ Size is relative: S small, M medium, L large. The L ones are large mostly becaus
 | # | Decision | By | Recommendation | Decided |
 |---|---|---|---|---|
 | D1 | What training runs say in the harness's "You run on <OS>." line (and whatever else `platform` controls) | 3.7 | Decide after 3.0's write-up | The real host the attempt ran on; harness default kept (2026-12-10) |
-| D2 | Reuse a pool of stacks (reset between attempts), or start a fresh stack for every attempt | 3.1 | Reuse | — |
-| D3 | Stack ports: Docker picks free ones, or fixed ports per stack | 3.1 | Docker picks | — |
+| D2 | Reuse a pool of stacks (reset between attempts), or start a fresh stack for every attempt | 3.1 | Reuse | Reuse a pool (2026-12-10) |
+| D3 | Stack ports: Docker picks free ones, or fixed ports per stack | 3.1 | Docker picks | Docker picks, on 127.0.0.1 (2026-12-10) |
 | D4 | How many attempts run at once by default | 3.2 | 4, then set from the 3.7 pilot | — |
 | D5 | What a batch does with an INFRA attempt | 3.2 | Retry once; keep both | — |
 | D6 | The to-do world: grow the one shared seed, or give tasks their own seeds | 3.4 | Grow the shared seed | — |
@@ -310,7 +310,7 @@ build: this is today's behaviour. Other OSes, if ever needed, come from running 
 
 ---
 
-## 3.1 Stacks ⬜
+## 3.1 Stacks ✅
 
 **Goal:** several copies of an env run side by side, and an attempt runs on one of them with it to itself.
 
@@ -359,7 +359,40 @@ build: this is today's behaviour. Other OSes, if ever needed, come from running 
   Expected: four PASS, four different stacks in the logs, nothing left over in `docker ps`.
 - Measured, and written in the Result: how long a stack takes to start, and how long a reset takes.
 
-**Result:**
+**Result:** closed 2026-12-10.
+- **Built:**
+  - `src/foundry/stacks.py`: `foundry stack up|ls|down`, the lock, the env-code check and the sweep of leftovers;
+  - `foundry run --stack`;
+  - `EnvDoors.for_stack`;
+  - the runner and proxy removed by name on every exit path, before verify;
+  - `stack` in the log header, the summary and `foundry show`;
+  - the compose changes in `envs/todo` and `envs/_template`.
+- **Changes from the plan:**
+  - The images are tagged with the env hash (`sims-todo-<service>:<hash>`). The env's own stack, started by
+    hand, uses the `dev` tag.
+  - The env-hash label sits on the control container only.
+  - A stack that runs old env code can't be detected on the env's own stack (started by hand, it carries no
+    hash). So there it is warned about only when it carries a hash that differs, and the log records
+    `envHash: null`.
+  - `foundry run` turns SIGTERM into the Ctrl-C path, so a batch (3.2) can stop a run cleanly.
+  - Before each attempt, under the lock, it removes any runner or proxy container that a killed run left on
+    the stack. The lock alone could not cover that case: a SIGKILLed run frees the lock but leaves its
+    containers running.
+  - A container that can't be removed is an infra reason.
+- **Check:**
+  - 349 Python tests pass (the env's own included), and the runner's 74.
+  - By hand: four `foundry run todo/001 --stack todo-sN` at once gave four PASS on four stacks. A fifth on
+    the busy `todo-s1` was refused (exit 1), and `docker ps` was empty afterwards.
+  - The env's own stack still PASSes.
+  - SIGTERM in the middle of a run: INFRA, exit 3, nothing left over.
+  - SIGKILL in the middle of a run: the lock was free, and the next run on that stack removed the two
+    leftovers and PASSed.
+  - An edit under `envs/todo/` made `todo-s1` "stale" and the run was refused, with the restart command.
+- **Measured** on the Mac:
+  - building the images: 29 s the first time, 2.5 s cached;
+  - starting a stack: about 4.2 s each (four started one after another);
+  - a reset: about 45 ms;
+  - `stack down` of four: 6 s.
 
 ---
 
@@ -697,3 +730,4 @@ and the answers are settled in 3.4.
 |---|---|
 | 2026-12-09 | First version, for your review: sub-phases 3.0–3.9, decisions D1–D15 with recommendations, a draft to-do task list |
 | 2026-12-10 | 3.0 closed; D1 decided (the real host). 3.7's "the platform line, as decided" needs no work |
+| 2026-12-10 | D2 (reuse a pool) and D3 (Docker picks ports) decided; 3.1 closed. Added beyond the plan: SIGTERM handled as Ctrl-C, and a sweep of leftover runner containers before each attempt (a SIGKILLed run frees the lock but not its containers) |

@@ -1,10 +1,14 @@
-# The APP environment (from envs/_template): one Compose project per attempt.
+# The APP environment (from envs/_template): one Compose project per stack.
 #   frontend :APP_WEB_PORT      a person watches live (nginx serves React, forwards /api)
 #   backend  :APP_API_PORT      REST API, the only writer of the DB (host port for debugging)
 #   mcp      :APP_MCP_PORT      the agent's door (MCP over streamable HTTP at /mcp)
 #   control  :APP_CONTROL_PORT  the orchestrator's hidden door: health / reset / verify
 #   db                           Postgres 16, internal only
-# Host ports listen on 127.0.0.1 only.
+# Host ports listen on 127.0.0.1 only. An empty port setting means any free port: Foundry's stacks
+# (APP-s1, APP-s2, ...: uv run foundry stack up APP) run that way, side by side, and Foundry reads
+# their ports back. Images are named by SIMS_IMAGE_TAG (the env hash, for stacks), so every stack of
+# one env hash shares them; a plain `docker compose up` builds the `dev` tag. Replace `app` in the
+# image names with the app's name.
 #
 # Two networks: app holds every service; agent holds mcp and, during an attempt, Foundry's runner
 # (foundry/runner/compose.yaml). So the agent reaches the app only through mcp, never the backend,
@@ -30,13 +34,14 @@ services:
   backend:
     networks: [app]
     build: ./backend
+    image: sims-app-backend:${SIMS_IMAGE_TAG:-dev}
     environment:
       DATABASE_URL: postgresql://app:app@db:5432/app
       SIMS_TODAY: ${SIMS_TODAY:-2026-12-03}
     depends_on:
       db: { condition: service_healthy }
     ports:
-      - "127.0.0.1:${APP_API_PORT:-8180}:8080"
+      - "127.0.0.1:${APP_API_PORT-8180}:8080"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
       interval: 1s
@@ -46,16 +51,21 @@ services:
   mcp:
     networks: [app, agent]
     build: ./mcp
+    image: sims-app-mcp:${SIMS_IMAGE_TAG:-dev}
     environment:
       BACKEND_URL: http://backend:8080
     depends_on:
       backend: { condition: service_healthy }
     ports:
-      - "127.0.0.1:${APP_MCP_PORT:-8100}:8000"
+      - "127.0.0.1:${APP_MCP_PORT-8100}:8000"
 
   control:
     networks: [app]
+    # the env code this stack was started from (uv run foundry stack up); empty when started by hand
+    labels:
+      sims.env-hash: "${SIMS_ENV_HASH:-}"
     build: ./control
+    image: sims-app-control:${SIMS_IMAGE_TAG:-dev}
     environment:
       DATABASE_URL: postgresql://app:app@db:5432/app
       SIMS_ENV_NAME: APP
@@ -71,15 +81,16 @@ services:
     depends_on:
       db: { condition: service_healthy }
     ports:
-      - "127.0.0.1:${APP_CONTROL_PORT:-9100}:9000"
+      - "127.0.0.1:${APP_CONTROL_PORT-9100}:9000"
 
   frontend:
     networks: [app]
     build: ./frontend
+    image: sims-app-frontend:${SIMS_IMAGE_TAG:-dev}
     depends_on:
       backend: { condition: service_healthy }
     ports:
-      - "127.0.0.1:${APP_WEB_PORT:-3100}:80"
+      - "127.0.0.1:${APP_WEB_PORT-3100}:80"
 
 networks:
   app: {}

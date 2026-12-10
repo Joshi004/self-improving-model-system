@@ -23,7 +23,7 @@ since 2.6, no model key. For a remote model control first starts the attempt's m
 (foundry/runner/model-proxy.ts, the `model-proxy` service, from the same image), named
 foundry-proxy-<attempt> and so reachable by that name on the agent network; it alone gets the key,
 adds it to the runner's requests and sends them to Bitdeer. It is removed when the runner is done,
-however it ended. The agent network keeps its way out to the internet (owner, 2026-12-09).
+however it ended, and so is the runner's container (phase 3.1: stop before verify). The agent network keeps its way out to the internet (owner, 2026-12-09).
 
 Variables are named with `-e NAME` and their values passed in the compose process's environment, so
 no value shows on a command line. The env's .env, which holds the control token, only fills in the
@@ -38,6 +38,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -130,8 +131,16 @@ def ensure_image(tag: str | None = None, root: Path = ROOT, say=print) -> Image:
     return Image(tag, found)
 
 
-def compose_files(env: str, root: Path = ROOT) -> list[str]:
-    return ["-f", str(root / "envs" / env / "compose.yaml"), "-f", str(root / RUNNER_COMPOSE)]
+def compose_files(env: str, root: Path = ROOT, project: str | None = None) -> list[str]:
+    """The stack's project (default: the env's own) and the env's file merged with the runner's."""
+    return [
+        "-p",
+        project or project_name(env, root),
+        "-f",
+        str(root / "envs" / env / "compose.yaml"),
+        "-f",
+        str(root / RUNNER_COMPOSE),
+    ]
 
 
 def project_name(env: str, root: Path = ROOT) -> str:
@@ -140,16 +149,24 @@ def project_name(env: str, root: Path = ROOT) -> str:
     return (values.get("COMPOSE_PROJECT_NAME") or env).strip()
 
 
-def preflight(env: str, root: Path = ROOT) -> None:
-    """Docker answers, and the env's mcp container is on the env's agent network.
+def preflight(env: str, root: Path = ROOT, project: str | None = None) -> None:
+    """Docker answers, and the stack's mcp container is on its agent network.
 
-    A stack started before the env's compose file had the agent network is not: restart it.
+    `project`: a pooled stack (src/foundry/stacks.py); None: the env's own stack. A stack started
+    before the env's compose file had the agent network is not on it: restart it.
     """
+    own = project is None
+    project = project or project_name(env, root)
+    restart = (
+        f"cd envs/{env} && docker compose up -d" if own else f"uv run foundry stack up {env} -n N"
+    )
     try:
         proc = subprocess.run(
             [
                 "docker",
                 "compose",
+                "-p",
+                project,
                 "-f",
                 str(root / "envs" / env / "compose.yaml"),
                 "ps",
@@ -166,7 +183,7 @@ def preflight(env: str, root: Path = ROOT) -> None:
         raise RunnerError(f"docker compose failed: {proc.stderr.strip()[:300]}")
     container = proc.stdout.strip()
     if not container:
-        raise RunnerError(f"the {env} stack is not running (cd envs/{env} && docker compose up -d)")
+        raise RunnerError(f"the {project} stack is not running ({restart})")
     inspect = subprocess.run(
         ["docker", "inspect", "--format", "{{json .NetworkSettings.Networks}}", container],
         capture_output=True,
@@ -174,11 +191,11 @@ def preflight(env: str, root: Path = ROOT) -> None:
         check=False,
     )
     networks = json.loads(inspect.stdout or "{}") if inspect.returncode == 0 else {}
-    agent = f"{project_name(env, root)}_{AGENT_NETWORK}"
+    agent = f"{project}_{AGENT_NETWORK}"
     if agent not in networks:
         raise RunnerError(
-            f"the {env} stack's mcp is not on the {agent} network: it was started before the "
-            f"network existed (cd envs/{env} && docker compose up -d)"
+            f"the {project} stack's mcp is not on the {agent} network: it was started before the "
+            f"network existed ({restart})"
         )
 
 
@@ -187,21 +204,26 @@ def _container(spec: Path) -> str:
     return container_name(spec.parent.name)
 
 
-def compose_proxy_command(env: str, spec: Path, names: list[str], root: Path = ROOT) -> list[str]:
+def compose_proxy_command(
+    env: str, spec: Path, names: list[str], root: Path = ROOT, project: str | None = None
+) -> list[str]:
     """`docker compose run -d` of the model proxy; `names` are the model keys, by name only.
 
     Not --rm: when it fails to start, its output says why; control removes it either way.
     """
-    command = ["docker", "compose", *compose_files(env, root), "run", "-d", "--no-deps"]
+    command = ["docker", "compose", *compose_files(env, root, project), "run", "-d", "--no-deps"]
     command += ["--name", proxy_name(spec.parent.name)]
     for name in names:
         command += ["-e", name]
     return [*command, PROXY_SERVICE]
 
 
-def compose_run_command(env: str, spec: Path, names: list[str], root: Path = ROOT) -> list[str]:
+def compose_run_command(
+    env: str, spec: Path, names: list[str], root: Path = ROOT, project: str | None = None
+) -> list[str]:
     """`docker compose run` of the runner; `names` are the variables it gets, by name only."""
-    command = ["docker", "compose", *compose_files(env, root), "run", "--rm", "-T", "--no-deps"]
+    command = ["docker", "compose", *compose_files(env, root, project)]
+    command += ["run", "--rm", "-T", "--no-deps"]
     command += ["--name", _container(spec)]
     for name in names:
         command += ["-e", name]
@@ -221,12 +243,20 @@ def _compose_env(runner_values: dict[str, str], **foundry: str) -> dict[str, str
 
 @dataclass(frozen=True)
 class ContainerRunner:
-    """Starts the runner as a container of the env's project, on its agent network only."""
+    """Starts the runner as a container of the stack's project, on its agent network only.
+
+    However the runner ends (exit, failure, timeout, Ctrl-C, a compose client that died), its
+    container and the model proxy are removed by name before this returns, so nothing of the attempt
+    can still write when control runs verify, or during the next attempt on the stack. A container
+    that cannot be removed is an infra reason.
+    """
 
     env: str
     image: str
     root: Path = ROOT
     proxy_wait_s: float = PROXY_WAIT_S
+    # the stack's Compose project (src/foundry/stacks.py); None: the env's own stack
+    project: str | None = None
 
     def __call__(
         self,
@@ -252,33 +282,53 @@ class ContainerRunner:
             "uid": str(os.getuid()),
             "gid": str(os.getgid()),
         }
+        result = done(None, "runner did not start")
+        left: list[str] = []
         try:
-            if proxy is not None:
-                problem = self.start_proxy(spec, proxy, foundry)
-                if problem:
-                    return done(None, problem)
-            command = compose_run_command(self.env, spec, sorted(env), self.root)
-            try:
-                proc = subprocess.run(
-                    command, check=False, env=_compose_env(env, **foundry), timeout=timeout
-                )
-            except subprocess.TimeoutExpired:
-                self.stop(spec)
-                return done(None, f"runner timed out after {timeout:.0f} s and was stopped")
-            except OSError as err:
-                return done(None, f"runner did not start: {err}")
-            return done(proc.returncode, None)
+            result = self._run(spec, env, timeout, proxy, foundry, done)
         except KeyboardInterrupt:
-            self.stop(spec)
-            return done(None, "runner stopped by Ctrl-C")
+            result = done(None, "runner stopped by Ctrl-C")
         finally:
-            if proxy is not None:
-                self.stop_proxy(spec)
+            # every exit path: stop before verify (class docstring)
+            left = [
+                p
+                for p in (self.stop(spec), self.stop_proxy(spec) if proxy is not None else None)
+                if p
+            ]
+        if left:
+            problem = "could not be removed before verify: " + "; ".join(left)
+            reason = f"{result.reason}; {problem}" if result.reason else problem
+            return RunnerExit(result.exit_code, reason, result.duration_ms)
+        return result
+
+    def _run(
+        self,
+        spec: Path,
+        env: dict[str, str],
+        timeout: float,
+        proxy: dict[str, str] | None,
+        foundry: dict[str, str],
+        done: Callable[[int | None, str | None], RunnerExit],
+    ) -> RunnerExit:
+        if proxy is not None:
+            problem = self.start_proxy(spec, proxy, foundry)
+            if problem:
+                return done(None, problem)
+        command = compose_run_command(self.env, spec, sorted(env), self.root, self.project)
+        try:
+            proc = subprocess.run(
+                command, check=False, env=_compose_env(env, **foundry), timeout=timeout
+            )
+        except subprocess.TimeoutExpired:
+            return done(None, f"runner timed out after {timeout:.0f} s and was stopped")
+        except OSError as err:
+            return done(None, f"runner did not start: {err}")
+        return done(proc.returncode, None)
 
     def start_proxy(self, spec: Path, keys: dict[str, str], foundry: dict[str, str]) -> str | None:
         """Starts the attempt's model proxy and waits for its healthcheck: None, or why it did not start."""
         name = proxy_name(spec.parent.name)
-        command = compose_proxy_command(self.env, spec, sorted(keys), self.root)
+        command = compose_proxy_command(self.env, spec, sorted(keys), self.root, self.project)
         try:
             proc = subprocess.run(
                 command,
@@ -305,16 +355,27 @@ class ContainerRunner:
                 )
             time.sleep(0.25)
 
-    def stop(self, spec: Path) -> None:
-        """Stopping the compose client does not stop the container: remove it by name."""
-        _remove(_container(spec))
+    def stop(self, spec: Path) -> str | None:
+        """Stopping the compose client does not stop the container: remove it by name.
 
-    def stop_proxy(self, spec: Path) -> None:
-        _remove(proxy_name(spec.parent.name))
+        None when it is gone (or never ran), else why it could not be removed."""
+        return _remove(_container(spec))
+
+    def stop_proxy(self, spec: Path) -> str | None:
+        return _remove(proxy_name(spec.parent.name))
 
 
-def _remove(name: str) -> None:
-    subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+def _remove(name: str) -> str | None:
+    """`docker rm -f`: exit 0 also when there was no such container. None, or the failure."""
+    try:
+        proc = subprocess.run(
+            ["docker", "rm", "-f", name], capture_output=True, text=True, check=False
+        )
+    except OSError as err:
+        return f"{name}: {err}"
+    if proc.returncode != 0:
+        return f"{name}: {(proc.stderr or proc.stdout or '').strip()[-200:] or proc.returncode}"
+    return None
 
 
 def _health(name: str) -> str | None:

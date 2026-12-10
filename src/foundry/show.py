@@ -121,6 +121,9 @@ class _Out:
         self.field("sims", _commit_line(sm.get("sims"), self.s))
         image = sm.get("image")
         self.field("image", image if image else "none (the runner ran on the host)")
+        stack = sm.get("stack")
+        if isinstance(stack, dict):  # since 3.1
+            self.field("stack", _stack_line(stack, sm.get("envHash"), self.s))
         took = sm.get("durationMs")
         took_text = f", took {took / 1000:.1f} s" if isinstance(took, int) else ""
         self.field("started", f"{sm.get('startedAt')}{took_text}")
@@ -378,6 +381,19 @@ def _model_line(sm: dict[str, Any]) -> str:
             f"window {remote.get('ctxSize')}{source}"
         )
     return f"{choice.get('name')}: local {sm.get('model')}{source}"
+
+
+def _stack_line(stack: dict[str, Any], env_hash: Any, s: Style) -> str:
+    """`todo-s2 (env code current)`: the stack's recorded env hash against the env code on disk then."""
+    name = str(stack.get("name")) + (" (the env's own)" if stack.get("own") else "")
+    running = stack.get("envHash")
+    if not running:
+        code = s.dim("env code unknown")
+    elif running == env_hash:
+        code = "env code current"
+    else:
+        code = s.warn(f"env code stale: started from {_short(running)}")
+    return f"{name}  {code}"
 
 
 def _commit_line(pin: Any, s: Style) -> str:

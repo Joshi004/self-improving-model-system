@@ -5,7 +5,7 @@ Copied from `envs/todo` (2026-12-03). The generic parts are ready to use; the ap
 | Part | State |
 |---|---|
 | `control/` | **Generic, use as is.** Reset clears every table and re-runs `db/seed.sql`; verify loads `tasks/<app>/<id>/verifier.py`. Set `SIMS_ENV_NAME`. |
-| `compose.yaml`, `.env.example` | Generic: replace `APP` / `APP_` with the app name. Keep the two networks (`app` for every service, `agent` for `mcp` only: Foundry's runner joins it) and the MCP service's name `mcp` on port 8000, which Foundry reaches as `http://mcp:8000/mcp`. |
+| `compose.yaml`, `.env.example` | Generic: replace `APP` / `APP_` with the app name. Keep the two networks (`app` for every service, `agent` for `mcp` only: Foundry's runner joins it) and the MCP service's name `mcp` on port 8000, which Foundry reaches as `http://mcp:8000/mcp`. For Foundry's stacks (`uv run foundry stack up <app> -n N`), keep the ports as `${APP_*_PORT-default}` (an empty value means any free port), the `image:` names with `${SIMS_IMAGE_TAG:-dev}` (replace `app` with the app name) and the `sims.env-hash` label on `control`. |
 | `tests/conftest.py` | Generic: the `api` and `control` fixtures (reset before each test). |
 | `frontend/` | Shell: Vite + React + Tailwind + TanStack Query, nginx, the typed client and `useHighlights`. Write `src/App.tsx`. |
 | `backend/`, `mcp/`, `db/` | Skeletons: write the schema, seed, routes and tools. |
@@ -24,4 +24,4 @@ Copied from `envs/todo` (2026-12-03). The generic parts are ready to use; the ap
    - `task.md`;
    - `verifier.py`: `verify(world)` works out the targets from `world.seed(...)` and must `return world.check([...expected changes...])` (`Change`, `Created`, `Deleted` from `sims.verify`). Shared code fails anything else that changed; the control service refuses any other return value;
    - `gates.json`: correct cases and near misses. `uv run pytest tests/test_task_gates.py` runs them (and checks that the start state fails).
-8. Choose host ports that don't clash with other environments.
+8. Choose host ports for the env's own stack that don't clash with other environments. Stacks started by `uv run foundry stack up <app> -n N` get free ports from Docker; `uv run foundry stack ls` shows them.

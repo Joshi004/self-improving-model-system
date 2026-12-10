@@ -1,14 +1,20 @@
 """The `foundry` command.
 
-    uv run foundry run <task> [--model NAME] [--timeout S] [--host]   # one attempt at a task
+    uv run foundry run <task> [--model NAME] [--timeout S] [--host] [--stack NAME]   # one attempt
     uv run foundry build                                               # the runner image
     uv run foundry show <attempt|latest> [--raw] [--thinking] [--setup]  # read one attempt
+    uv run foundry stack up <env> -n N [--recreate] | ls [<env>] | down <env>   # copies of an env
 
 `run` starts the runner in a container on the env's agent network (src/foundry/container.py),
 building its image first when the code changed; `--host` runs it with node on this machine instead,
 as local GGUF models need (Docker on macOS has no GPU). It exits 0 PASS, 2 FAIL, 3 INFRA (our env or
 runner failed: not usable as data), and 1 when it could not start an attempt at all (an unknown task
-or model, the wrong node, no Docker, a stack without the agent network).
+or model, the wrong node, no Docker, a stack without the agent network, a busy or stale stack).
+
+`run` uses the env's own stack, or with `--stack todo-s2` one of the copies `stack up` starts
+(src/foundry/stacks.py). It holds the stack's lock from its first health check to its label, so a
+second run on the same stack is refused, and it removes the runner's container before verify however
+the runner ended. SIGTERM is handled like Ctrl-C, so the runner is removed then too.
 
 `show` reads one attempt from its event log only (src/foundry/trajectory.py, src/foundry/show.py). It
 exits 0 when it printed the attempt and 1 when the attempt cannot be found or its log cannot be read.
@@ -18,9 +24,13 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
 
-from foundry import container, show, trajectory
+from foundry import container, show, stacks, trajectory
 from foundry.attempt import (
     DEFAULT_TIMEOUT_S,
     HOST,
@@ -35,7 +45,22 @@ from foundry.models import ModelChoiceError, choose_model
 from foundry.task import TaskError, load_task
 
 
+@contextmanager
+def _sigterm_as_ctrl_c() -> Iterator[None]:
+    """SIGTERM raises KeyboardInterrupt, so a run stopped politely cleans up as on Ctrl-C."""
+
+    def stop(_signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    before = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
 def _run(args: argparse.Namespace) -> int:
+    lock: stacks.StackLock | None = None
     try:
         task = load_task(args.task)
         choice = choose_model(args.model)
@@ -43,21 +68,53 @@ def _run(args: argparse.Namespace) -> int:
             raise RunnerError(
                 f"model {choice.name!r} runs locally: local models run on the host, add --host"
             )
-        doors = EnvDoors.from_env(task.env)
+        stack = (
+            stacks.parse_stack(args.stack, task.env) if args.stack else stacks.own_stack(task.env)
+        )
+        lock = stacks.StackLock(stack).acquire()
+        running_hash = stacks.check_env_code(stack, say=lambda line: print(line, flush=True))
+        for name in stacks.remove_leftovers(stack):
+            print(f"! removed {name}, left on {stack.name} by an earlier run", flush=True)
+        if stack.own:
+            doors = EnvDoors.from_env(task.env)
+        else:
+            doors = EnvDoors.for_stack(task.env, stack.name, stacks.published_ports(stack))
+        project = None if stack.own else stack.project
         if args.host:
             check_node()
             place, start = HOST, start_node_runner
         else:
-            container.preflight(task.env)
+            container.preflight(task.env, project=project)
             image = container.ensure_image()
             place = Placement("container", image.tag, image.id)
-            start = container.ContainerRunner(task.env, image.tag)
-    except (TaskError, ModelChoiceError, ControlError, RunnerError) as err:
+            start = container.ContainerRunner(task.env, image.tag, project=project)
+    except (TaskError, ModelChoiceError, ControlError, RunnerError, stacks.StackError) as err:
+        if lock is not None:
+            lock.release()
         print(f"foundry run: {err}", file=sys.stderr)
         return 1
-    return run_attempt(
-        task, choice, doors, start_runner=start, place=place, timeout=args.timeout
-    ).exit_code
+    on = {"name": stack.name, "own": stack.own, "project": stack.project, "envHash": running_hash}
+    try:
+        with _sigterm_as_ctrl_c():
+            return run_attempt(
+                task, choice, doors, start_runner=start, place=place, timeout=args.timeout, stack=on
+            ).exit_code
+    finally:
+        lock.release()
+
+
+def _stack(args: argparse.Namespace) -> int:
+    try:
+        if args.action == "up":
+            stacks.up(args.env, args.n, recreate=args.recreate)
+            return 0
+        if args.action == "down":
+            return 0 if stacks.down(args.env) else 1
+        sys.stdout.write(stacks.render(stacks.describe(args.env)))
+        return 0
+    except stacks.StackError as err:
+        print(f"foundry stack {args.action}: {err}", file=sys.stderr)
+        return 1
 
 
 def _build(_args: argparse.Namespace) -> int:
@@ -115,7 +172,41 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run the runner with node on this machine, not in a container (local models need it)",
     )
+    run.add_argument(
+        "--stack",
+        metavar="NAME",
+        help="run on this copy of the env, for example todo-s2 (default: the env's own stack)",
+    )
     run.set_defaults(handler=_run)
+
+    stack = commands.add_parser(
+        "stack",
+        help="start, list or remove copies of an env (stacks), for runs side by side",
+        description=(
+            "Stacks are copies of an env, each its own Compose project with its own database and "
+            "ports, for one attempt at a time. The env's own stack is never touched here."
+        ),
+    )
+    actions = stack.add_subparsers(dest="action", required=True, metavar="<action>")
+    up = actions.add_parser(
+        "up",
+        help="start <env>-s1 … <env>-sN on the env code on disk",
+        description="Start stacks <env>-s1 … <env>-sN; running ones on the current env code are kept.",
+    )
+    up.add_argument("env", help="the env, for example todo")
+    up.add_argument("-n", type=int, required=True, help="how many stacks")
+    up.add_argument(
+        "--recreate", action="store_true", help="remove and start every one fresh, current or not"
+    )
+    up.set_defaults(handler=_stack)
+    ls = actions.add_parser("ls", help="list stacks: state, env code, busy or free, page and ports")
+    ls.add_argument("env", nargs="?", help="only this env's stacks (default: every env's)")
+    ls.set_defaults(handler=_stack)
+    down = actions.add_parser(
+        "down", help="remove the env's stacks and their volumes (not the env's own stack)"
+    )
+    down.add_argument("env", help="the env, for example todo")
+    down.set_defaults(handler=_stack)
 
     build = commands.add_parser(
         "build",

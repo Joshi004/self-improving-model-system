@@ -6,8 +6,9 @@
     env_hash(env)       sha256 over envs/<env>/'s files as they are on disk
     files_hash(paths)   the same over any paths (the runner image's code, src/foundry/container.py)
 
-Git is only read here (rev-parse, status, ls-tree, ls-files). An env hash describes the env code on disk, not
-what the running containers were built from; one fresh stack per attempt comes in Phase 3.
+Git is only read here (rev-parse, status, ls-tree, ls-files). An env hash describes the env code on disk. A
+stack started by `foundry stack up` carries the hash it was started from (src/foundry/stacks.py), and
+`foundry run` refuses a stack whose hash differs from the one on disk.
 """
 
 from __future__ import annotations

@@ -98,16 +98,25 @@ def test_the_compose_command_names_the_runners_variables_without_values(tmp_path
     spec = tmp_path / ATTEMPT / "spec.json"
     command = container.compose_run_command("todo", spec, ["BITDEER_API_KEY", "QVAC_X"])
     assert command[:2] == ["docker", "compose"]
-    assert command[2:6] == [
+    assert command[2:8] == [
+        "-p",
+        container.project_name("todo"),
         "-f",
         str(ROOT / "envs/todo/compose.yaml"),
         "-f",
         str(ROOT / "foundry/runner/compose.yaml"),
     ]
-    assert command[6:10] == ["run", "--rm", "-T", "--no-deps"]
-    assert command[10:12] == ["--name", "foundry-runner-2026-12-09T10-00-00Z_todo-001_abcdef"]
-    assert command[12:16] == ["-e", "BITDEER_API_KEY", "-e", "QVAC_X"]
-    assert command[16:] == ["runner", "/attempt/spec.json"]
+    assert command[8:12] == ["run", "--rm", "-T", "--no-deps"]
+    assert command[12:14] == ["--name", "foundry-runner-2026-12-09T10-00-00Z_todo-001_abcdef"]
+    assert command[14:18] == ["-e", "BITDEER_API_KEY", "-e", "QVAC_X"]
+    assert command[18:] == ["runner", "/attempt/spec.json"]
+
+
+def test_on_a_stack_the_runner_and_the_proxy_join_that_stacks_project(tmp_path: Path) -> None:
+    spec = tmp_path / ATTEMPT / "spec.json"
+    run = container.compose_run_command("todo", spec, [], project="todo-s2")
+    proxy = container.compose_proxy_command("todo", spec, [], project="todo-s2")
+    assert run[2:4] == proxy[2:4] == ["-p", "todo-s2"]
 
 
 class FakeDocker:
@@ -124,10 +133,14 @@ class FakeDocker:
         states: tuple[str, ...] = ("running starting", "running healthy"),
         logs: str = "",
         interrupt_on_run: bool = False,
+        oserror_on_run: bool = False,
+        rm_code: int = 0,
     ) -> None:
         self.calls: list[tuple[list[str], dict[str, str] | None]] = []
         self.timeout_on_run = timeout_on_run
         self.interrupt_on_run = interrupt_on_run
+        self.oserror_on_run = oserror_on_run
+        self.rm_code = rm_code
         self.code = code
         self.proxy_code = proxy_code
         self.states = list(states)
@@ -140,12 +153,17 @@ class FakeDocker:
             return subprocess.CompletedProcess(command, 0 if state else 1, state, "")
         if command[1] == "logs":
             return subprocess.CompletedProcess(command, 0, self.logs, "")
+        if command[1] == "rm":
+            err = "Error response from daemon: cannot remove" if self.rm_code else ""
+            return subprocess.CompletedProcess(command, self.rm_code, "", err)
         if command[-1] == "model-proxy":
             return subprocess.CompletedProcess(command, self.proxy_code, "id\n", "proxy err")
         if "run" in command and self.timeout_on_run:
             raise subprocess.TimeoutExpired(command, kwargs.get("timeout") or 0)
         if "run" in command and self.interrupt_on_run:
             raise KeyboardInterrupt
+        if "run" in command and self.oserror_on_run:
+            raise OSError("docker: not found")
         return subprocess.CompletedProcess(command, self.code, "", "")
 
     def commands(self) -> list[list[str]]:
@@ -179,7 +197,7 @@ def test_the_container_runner_passes_values_in_the_environment_only(
     docker = FakeDocker(code=0)
     result, spec = start(tmp_path, monkeypatch, docker)
     assert (result.exit_code, result.reason) == (0, None)
-    [(command, env)] = docker.calls
+    [(command, env)] = docker.runs()
     assert env is not None
     assert TOKEN not in " ".join(command)
     assert "SIMS_CONTROL_TOKEN" not in command, "never named for the runner"
@@ -207,6 +225,39 @@ def test_a_runner_exit_code_comes_back(tmp_path: Path, monkeypatch: pytest.Monke
     assert (result.exit_code, result.reason) == (1, None)
 
 
+# --- stop before verify (phase 3.1) -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["exit 0", "exit 1", "compose client failed", "timeout", "ctrl-c"])
+@pytest.mark.parametrize("keys", [None, KEYS], ids=["no proxy", "proxy"])
+def test_the_runner_and_proxy_are_removed_by_name_on_every_exit_path(
+    how: str, keys: dict[str, str] | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker = FakeDocker(
+        code=1 if how == "exit 1" else 0,
+        oserror_on_run=how == "compose client failed",
+        timeout_on_run=how == "timeout",
+        interrupt_on_run=how == "ctrl-c",
+    )
+    result, _spec = start(tmp_path, monkeypatch, docker, proxy=keys)
+    removed = [c[3] for c in docker.commands() if c[:3] == ["docker", "rm", "-f"]]
+    assert RUNNER in removed
+    assert (PROXY in removed) == (keys is not None)
+    # the removal is the last thing done, so verify (after this returns) sees no runner
+    assert docker.commands()[-1][:3] == ["docker", "rm", "-f"]
+    if how.startswith("exit"):
+        assert result.reason is None
+
+
+def test_a_runner_that_cannot_be_removed_is_an_infra_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, _spec = start(tmp_path, monkeypatch, FakeDocker(code=0, rm_code=1))
+    assert result.exit_code == 0
+    assert result.reason is not None
+    assert result.reason.startswith("could not be removed before verify: " + RUNNER)
+
+
 # --- the model proxy (phase 2.6) ----------------------------------------------------------------
 
 
@@ -217,8 +268,8 @@ def test_the_proxy_gets_the_key_the_runner_does_not_and_it_is_removed_after(
     result, _spec = start(tmp_path, monkeypatch, docker, proxy=KEYS)
     assert (result.exit_code, result.reason) == (0, None)
     (proxy_cmd, proxy_env), (runner_cmd, runner_env) = docker.runs()
-    assert proxy_cmd[:6] == ["docker", "compose", *container.compose_files("todo")]
-    assert proxy_cmd[6:] == [
+    assert proxy_cmd[:8] == ["docker", "compose", *container.compose_files("todo")]
+    assert proxy_cmd[8:] == [
         "run",
         "-d",
         "--no-deps",

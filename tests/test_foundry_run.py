@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from foundry import show, trajectory
 from foundry.attempt import (
     HOST,
     MODEL_KEYS,
@@ -193,6 +194,34 @@ def test_a_clean_attempt_passes_and_records_everything(tmp_path: Path) -> None:
     assert summary["log"] == "events.jsonl"
     for old in ("runner-report.json", "wire.jsonl", "model.jsonl"):
         assert not (result.dir / old).exists()
+
+
+def test_the_stack_is_recorded_in_the_header_and_the_summary(tmp_path: Path) -> None:
+    on = {"name": "todo-s2", "own": False, "project": "todo-s2", "envHash": "sha256:abc"}
+    said: list[str] = []
+    result = run_attempt(
+        load_task("todo/001"),
+        REMOTE,
+        FakeDoors(),  # type: ignore[arg-type]
+        start_runner=FakeRunner(),
+        environ=SHELL,
+        out_root=tmp_path,
+        say=said.append,
+        stack=on,
+    )
+    log = result.dir / EVENTS_FILE
+    assert validate(log) == []
+    assert read_events(log)[0]["data"]["stack"] == on
+    assert json.loads((result.dir / "attempt.json").read_text())["stack"] == on
+    assert "stack: todo-s2" in said[0]
+    shown = show.render(trajectory.load(str(result.dir)), color=False)
+    assert "todo-s2  env code" in shown
+
+
+def test_a_log_without_a_stack_still_validates(tmp_path: Path) -> None:
+    result = attempt(tmp_path, FakeDoors(), FakeRunner())
+    assert "stack" not in read_events(result.dir / EVENTS_FILE)[0]["data"]
+    assert validate(result.dir / EVENTS_FILE) == []
 
 
 def test_the_log_holds_both_writers_in_one_order(tmp_path: Path) -> None:

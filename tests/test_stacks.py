@@ -1,0 +1,323 @@
+"""Stacks (src/foundry/stacks.py, phase 3.1): names, the compose environment, ports read back, the
+env-code check, leftovers, the lock, and `foundry run --stack` refusing a busy or stale stack.
+
+No Docker: its answers are recorded samples or fakes. The real check (four stacks, four runs at once)
+is done by hand, as docs/implementation/phase-3.md §3.1 says.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from foundry import stacks
+from foundry.cli import main
+from foundry.stacks import Stack, StackBusy, StackError, StackLock
+from foundry.task import ROOT
+
+# `docker compose ps --format json` of a stack, as Compose 2.35 prints it (one object per line), cut down
+PS = "\n".join(
+    json.dumps(c)
+    for c in [
+        {
+            "Service": "backend",
+            "State": "running",
+            "Publishers": [
+                {"URL": "127.0.0.1", "TargetPort": 8080, "PublishedPort": 55001, "Protocol": "tcp"}
+            ],
+        },
+        {
+            "Service": "control",
+            "State": "running",
+            "Publishers": [
+                {"URL": "127.0.0.1", "TargetPort": 9000, "PublishedPort": 55002, "Protocol": "tcp"}
+            ],
+        },
+        {
+            "Service": "mcp",
+            "State": "running",
+            "Publishers": [
+                {"URL": "127.0.0.1", "TargetPort": 8000, "PublishedPort": 55003, "Protocol": "tcp"}
+            ],
+        },
+        {
+            "Service": "frontend",
+            "State": "running",
+            "Publishers": [
+                {"URL": "127.0.0.1", "TargetPort": 80, "PublishedPort": 55004, "Protocol": "tcp"}
+            ],
+        },
+        {"Service": "db", "State": "running", "Publishers": []},
+    ]
+)
+
+
+@pytest.fixture
+def locks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Lock files under tmp_path, not SIMS/.foundry (an absolute LOCK_DIR wins over any root)."""
+    folder = tmp_path / "locks"
+    monkeypatch.setattr(stacks, "LOCK_DIR", folder)
+    return folder
+
+
+# --- names ----------------------------------------------------------------------------------------
+
+
+def test_a_stack_is_named_after_its_env_and_number() -> None:
+    assert stacks.stack_project("todo", 3) == "todo-s3"
+    stack = stacks.parse_stack("todo-s12", "todo")
+    assert (stack.env, stack.project, stack.own, stack.number) == ("todo", "todo-s12", False, 12)
+
+
+@pytest.mark.parametrize(
+    ("name", "why"),
+    [
+        ("todo", "not a stack name"),
+        ("todo-s0", "not a stack name"),
+        ("todo-sx", "not a stack name"),
+        ("todo-s1-x", "not a stack name"),
+        ("calendar-s1", "belongs to env calendar"),
+    ],
+)
+def test_other_names_are_refused(name: str, why: str) -> None:
+    with pytest.raises(StackError, match=why):
+        stacks.parse_stack(name, "todo")
+
+
+def test_the_envs_own_stack_is_its_compose_project() -> None:
+    own = stacks.own_stack("todo")
+    assert own.own and own.number is None and own.env == "todo"
+
+
+def test_pool_stacks_are_picked_out_by_env_and_sorted_by_number() -> None:
+    known = {"todo-s10": "", "todo-s2": "", "todo": "", "calendar-s1": "", "other": ""}
+    assert [s.project for s in stacks.pool_stacks("todo", known)] == ["todo-s2", "todo-s10"]
+
+
+# --- the compose environment ------------------------------------------------------------------------
+
+
+def test_a_pooled_stack_gets_empty_ports_and_its_env_hash() -> None:
+    shell = {"PATH": "/usr/bin", "TODO_WEB_PORT": "3100"}
+    env = stacks.stack_environ("todo", "sha256:" + "ab" * 32, shell)
+    for setting in ("WEB", "API", "MCP", "CONTROL"):
+        assert env[f"TODO_{setting}_PORT"] == ""
+    assert env["SIMS_IMAGE_TAG"] == "ab" * 6
+    assert env["SIMS_ENV_HASH"] == "sha256:" + "ab" * 32
+    assert env["PATH"] == "/usr/bin"
+    assert "SIMS_CONTROL_TOKEN" not in env, "compose reads the token from envs/<env>/.env itself"
+
+
+def test_no_env_hash_no_stack() -> None:
+    with pytest.raises(StackError, match="cannot hash envs/todo/"):
+        stacks.stack_environ("todo", None, {})
+
+
+def test_the_compose_command_names_the_project_and_the_envs_file() -> None:
+    command = stacks.compose_command(Stack("todo", "todo-s2"), "up", "-d")
+    assert command == [
+        "docker",
+        "compose",
+        "-p",
+        "todo-s2",
+        "-f",
+        str(ROOT / "envs/todo/compose.yaml"),
+        "up",
+        "-d",
+    ]
+
+
+# --- ports read back --------------------------------------------------------------------------------
+
+
+def test_ports_are_read_back_per_service() -> None:
+    ports = stacks.ports_from_ps(stacks.parse_ps(PS))
+    assert ports == {"backend": 55001, "control": 55002, "mcp": 55003, "frontend": 55004}
+    assert stacks.page_url(ports) == "http://127.0.0.1:55004"
+
+
+def test_the_older_array_form_of_compose_ps_is_read_too() -> None:
+    array = json.dumps([json.loads(line) for line in PS.splitlines()])
+    assert stacks.parse_ps(array) == stacks.parse_ps(PS)
+    assert stacks.parse_ps("") == []
+
+
+# --- the env-code check -----------------------------------------------------------------------------
+
+
+def fake_hashes(
+    monkeypatch: pytest.MonkeyPatch, *, on_disk: str | None, running: str | None
+) -> None:
+    monkeypatch.setattr(stacks, "env_hash", lambda _env, _root=ROOT: on_disk)
+    monkeypatch.setattr(stacks, "running_env_hash", lambda _stack: running)
+
+
+def test_a_current_stack_passes_and_its_hash_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_hashes(monkeypatch, on_disk="sha256:new", running="sha256:new")
+    assert stacks.check_env_code(Stack("todo", "todo-s2")) == "sha256:new"
+
+
+def test_a_stale_stack_is_refused_with_the_command_that_restarts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_hashes(monkeypatch, on_disk="sha256:new", running="sha256:old")
+    with pytest.raises(StackError, match=r"uv run foundry stack up todo -n 2\)"):
+        stacks.check_env_code(Stack("todo", "todo-s2"))
+
+
+def test_a_stack_that_is_not_running_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_hashes(monkeypatch, on_disk="sha256:new", running=None)
+    with pytest.raises(StackError, match="todo-s3 is not running"):
+        stacks.check_env_code(Stack("todo", "todo-s3"))
+
+
+def test_the_envs_own_stack_is_only_warned_about(monkeypatch: pytest.MonkeyPatch) -> None:
+    said: list[str] = []
+    own = Stack("todo", "todo", own=True)
+    fake_hashes(monkeypatch, on_disk="sha256:new", running="sha256:old")
+    assert stacks.check_env_code(own, say=said.append) == "sha256:old"
+    assert len(said) == 1 and "started from other code" in said[0]
+    # started by hand: no hash, nothing known, nothing said
+    said.clear()
+    fake_hashes(monkeypatch, on_disk="sha256:new", running="")
+    assert stacks.check_env_code(own, say=said.append) is None
+    assert said == []
+
+
+# --- leftovers --------------------------------------------------------------------------------------
+
+
+def test_leftover_runner_containers_are_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def docker(command: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        out = "foundry-runner-a\nfoundry-proxy-a\n" if command[1] == "ps" else ""
+        return subprocess.CompletedProcess(command, 0, out, "")
+
+    monkeypatch.setattr(stacks, "_docker", docker)
+    assert stacks.remove_leftovers(Stack("todo", "todo-s1")) == [
+        "foundry-runner-a",
+        "foundry-proxy-a",
+    ]
+    assert "label=com.docker.compose.project=todo-s1" in calls[0]
+    assert "label=com.docker.compose.oneoff=True" in calls[0]
+    assert calls[1:] == [
+        ["docker", "rm", "-f", "foundry-runner-a"],
+        ["docker", "rm", "-f", "foundry-proxy-a"],
+    ]
+
+
+# --- the lock ---------------------------------------------------------------------------------------
+
+
+def test_a_second_lock_on_one_stack_is_refused_and_others_are_free(locks: Path) -> None:
+    s1, s2 = Stack("todo", "todo-s1"), Stack("todo", "todo-s2")
+    with StackLock(s1):
+        with pytest.raises(StackBusy, match="todo-s1 is busy"):
+            StackLock(s1).acquire()
+        assert stacks.is_busy(s1)
+        with StackLock(s2):
+            pass
+    assert not stacks.is_busy(s1)
+    assert (locks / "todo-s1.lock").is_file()
+
+
+# a process that takes todo-s1's lock in the folder it is given, says so, and waits to be killed
+HOLDER = """
+import sys, time
+from pathlib import Path
+from foundry import stacks
+stacks.LOCK_DIR = Path(sys.argv[1])
+held = stacks.StackLock(stacks.Stack("todo", "todo-s1")).acquire()
+print("held", flush=True)
+time.sleep(60)
+"""
+
+
+def test_a_killed_holder_frees_the_lock(locks: Path) -> None:
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            HOLDER,
+            str(locks),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
+        assert stacks.is_busy(Stack("todo", "todo-s1"))
+        os.kill(holder.pid, signal.SIGKILL)
+        holder.wait(timeout=10)
+        deadline = time.monotonic() + 5
+        while stacks.is_busy(Stack("todo", "todo-s1")) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not stacks.is_busy(Stack("todo", "todo-s1"))
+    finally:
+        holder.kill()
+
+
+# --- foundry run --stack ------------------------------------------------------------------------------
+
+
+def test_run_on_a_busy_stack_is_refused_and_touches_nothing(
+    locks: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def untouched(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("a busy stack must not be checked, swept or used")
+
+    monkeypatch.setattr(stacks, "check_env_code", untouched)
+    monkeypatch.setattr(stacks, "remove_leftovers", untouched)
+    with StackLock(Stack("todo", "todo-s1")):
+        assert main(["run", "todo/001", "--stack", "todo-s1"]) == 1
+    assert "todo-s1 is busy" in capsys.readouterr().err
+
+
+def test_run_on_a_stale_stack_is_refused_and_frees_the_lock(
+    locks: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_hashes(monkeypatch, on_disk="sha256:new", running="sha256:old")
+    assert main(["run", "todo/001", "--stack", "todo-s1"]) == 1
+    assert "uv run foundry stack up todo -n 1" in capsys.readouterr().err
+    assert not stacks.is_busy(Stack("todo", "todo-s1"))
+
+
+def test_run_refuses_another_envs_stack(locks: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["run", "todo/001", "--stack", "calendar-s1"]) == 1
+    assert "belongs to env calendar" in capsys.readouterr().err
+
+
+# --- the compose files --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("env", ["todo", "_template"])
+def test_the_compose_file_lets_stacks_run_side_by_side(env: str) -> None:
+    text = (ROOT / "envs" / env / "compose.yaml").read_text()
+    services = yaml.safe_load(text)["services"]
+    prefix = "TODO" if env == "todo" else "APP"
+    for setting in ("WEB", "API", "MCP", "CONTROL"):
+        # `-`, not `:-`: an empty setting means any free port, unset means the default
+        assert f"${{{prefix}_{setting}_PORT-" in text
+        assert f"${{{prefix}_{setting}_PORT:-" not in text
+    for name, service in services.items():
+        for port in service.get("ports", []):
+            assert port.startswith("127.0.0.1:"), f"{name}: host ports on 127.0.0.1 only"
+        if "build" in service:
+            # one set of images per env hash, shared by the env's stacks
+            assert service["image"].endswith(":${SIMS_IMAGE_TAG:-dev}"), name
+    assert services["control"]["labels"] == {"sims.env-hash": "${SIMS_ENV_HASH:-}"}
+
+
+def test_the_lock_folder_is_not_tracked() -> None:
+    assert ".foundry/" in (ROOT / ".gitignore").read_text().splitlines()

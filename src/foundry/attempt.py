@@ -1,5 +1,6 @@
 """One attempt at a task, as Foundry control runs it (`uv run foundry run <task>`).
 
+    0. the stack, locked by the caller               (src/foundry/stacks.py: one attempt per stack)
     1. health, reset, the world's date               (control door and API; the token stays here)
     2. runs/<attempt>/spec.json                      (everything the runner needs, no secret)
     3. the runner (the model loop; appends its lines, report last): by default a container on the
@@ -241,7 +242,10 @@ def run_attempt(
     out_root: Path = ROOT / "runs",
     timeout: float = DEFAULT_TIMEOUT_S,
     say: Callable[[str], None] | None = None,
+    stack: dict[str, Any] | None = None,
 ) -> AttemptResult:
+    """`stack`: which stack the doors lead to, for the log (`{name, own, project, envHash}`,
+    src/foundry/stacks.py); the caller holds its lock for the whole attempt."""
     # flushed, so control's lines and the runner's stay in order in a pipe or a log
     say = say or (lambda line: print(line, flush=True))
     attempt = attempt_id(task, datetime.now(UTC))
@@ -258,8 +262,11 @@ def run_attempt(
             errors.append(f"{name} failed: {err}")
             return None
 
-    say(f"\n=== {task.id} ({_shown(choice)}) ===\nid: {attempt}\nuser: {task.prompt}\n")
+    on = f"\nstack: {stack['name']}" if stack else ""
+    say(f"\n=== {task.id} ({_shown(choice)}) ===\nid: {attempt}{on}\nuser: {task.prompt}\n")
     header = _header(attempt, task, choice, place)
+    if stack is not None:
+        header["stack"] = stack
     # never refused, only said and recorded: the header holds commit, dirty and the pin
     for warning in harness_warnings(header["harness"]):
         say(f"! {warning}")

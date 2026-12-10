@@ -55,6 +55,23 @@ def test_from_env_names_what_is_missing(tmp_path: Path) -> None:
         EnvDoors.from_env("todo", root=tmp_path)
 
 
+def test_for_stack_uses_the_ports_docker_picked_and_the_envs_token(tmp_path: Path) -> None:
+    (tmp_path / "envs" / "todo").mkdir(parents=True)
+    (tmp_path / "envs" / "todo" / ".env").write_text(
+        "TODO_CONTROL_PORT=9100\nSIMS_CONTROL_TOKEN=tok\n"
+    )
+    ports = {"control": 55002, "backend": 55001, "mcp": 55003, "frontend": 55004}
+    d = EnvDoors.for_stack("todo", "todo-s2", ports, root=tmp_path)
+    assert (d.control_url, d.api_url, d.mcp_url) == (
+        "http://127.0.0.1:55002",
+        "http://127.0.0.1:55001",
+        "http://127.0.0.1:55003/mcp",
+    )
+    assert d.token == "tok"
+    with pytest.raises(ControlError, match="todo-s2 publishes no port for control"):
+        EnvDoors.for_stack("todo", "todo-s2", {"backend": 1, "mcp": 2}, root=tmp_path)
+
+
 def test_health_ok_down_and_unreachable() -> None:
     ok, _ = doors(lambda r: httpx.Response(200, json={"db": "ok", "backend": "ok", "mcp": "ok"}))
     assert ok.health().ok

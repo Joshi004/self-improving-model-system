@@ -189,6 +189,33 @@
                   "null"
                 ]
               },
+              "stack": {
+                "description": "The stack the attempt ran on (since 3.1; absent in older logs): its name, whether it is the env's own stack, its Compose project, and the env hash it was started from (null when unknown).",
+                "type": "object",
+                "required": [
+                  "name",
+                  "own",
+                  "project",
+                  "envHash"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "own": {
+                    "type": "boolean"
+                  },
+                  "project": {
+                    "type": "string"
+                  },
+                  "envHash": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
               "model": {
                 "type": "object",
                 "required": [
