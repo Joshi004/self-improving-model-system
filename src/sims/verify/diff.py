@@ -100,8 +100,13 @@ def show(value: Any) -> str:
         return str(value).lower()
     if isinstance(value, str):
         return repr(value)
-    if isinstance(value, (date, datetime)):
+    if isinstance(value, datetime):  # before date, which it subclasses
+        whole_minute = not (value.second or value.microsecond)
+        return value.isoformat(sep=" ", timespec="minutes" if whole_minute else "auto")
+    if isinstance(value, date):
         return value.isoformat()
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(show(v) for v in value) + "]"
     return str(value)
 
 

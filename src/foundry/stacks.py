@@ -237,7 +237,8 @@ def check_env_code(
         if have and want and have != want:
             say(
                 f"! the {stack.name} stack was started from other code than envs/{stack.env}/ on disk: "
-                f"restart it (cd envs/{stack.env} && docker compose up -d --build)"
+                # down -v: Postgres loads the schema and the seed only into an empty volume
+                f"restart it (cd envs/{stack.env} && docker compose down -v && docker compose up -d --build)"
             )
         return have or None
     restart = f"uv run foundry stack up {stack.env} -n {stack.number}"

@@ -8,8 +8,12 @@ skip_tables = ["activity"]
 skip_columns = ["tasks.updated_at", "tasks.completed_at"]
 
 # Where to find which rows were written to. A row that was written to but ends as seeded is
-# reported under "warnings" (changed and changed back); it does not fail the run.
+# reported under "warnings" (changed and changed back); it does not fail the run. Each activity row
+# names the table it wrote (tasks or subtasks) and the row.
 [activity]
 table = "activity"
-row_table = "tasks"
-row_column = "task_id"
+table_column = "row_table"
+row_column = "row_id"
+
+# Subtasks are deleted with their task (ON DELETE CASCADE): the library reads that from the
+# schema, so an expected Deleted("tasks", id) covers them and a verifier doesn't list them.

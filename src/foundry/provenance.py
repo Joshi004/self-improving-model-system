@@ -3,7 +3,7 @@
     git_pin(dir)        the commit checked out at dir, and whether it has local changes
     harness_pin()       the harness commit SIMS's own HEAD pins (the submodule entry)
     harness_warnings()  what is off about the harness checkout, for control to print
-    env_hash(env)       sha256 over envs/<env>/'s files as they are on disk
+    env_hash(env)       sha256 over envs/<env>/'s files and the verifier library, as they are on disk
     files_hash(paths)   the same over any paths (the runner image's code, src/foundry/container.py)
 
 Git is only read here (rev-parse, status, ls-tree, ls-files). An env hash describes the env code on disk. A
@@ -21,6 +21,9 @@ from typing import Any
 from foundry.task import ROOT
 
 HARNESS_DIR = ROOT / "vendor" / "qvac-harness"
+# Code outside envs/<env>/ that an env's containers run: control mounts the verifier library and imports
+# it once at start, so a stack started before a library change runs the old code.
+SHARED_ENV_CODE = ("src/sims/verify",)
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -77,11 +80,14 @@ def harness_warnings(harness: dict[str, Any]) -> list[str]:
 
 
 def env_hash(env: str, root: Path = ROOT) -> str | None:
-    """`sha256:<hex>` over every file git would track in envs/<env>/ (tracked or new, not ignored).
+    """`sha256:<hex>` over every file git would track in envs/<env>/ and in SHARED_ENV_CODE (tracked or
+    new, not ignored): the code a stack of the env runs.
 
-    None when git cannot list the folder.
+    None when git cannot list envs/<env>/ or it has no file.
     """
-    return files_hash([f"envs/{env}"], root)
+    if files_hash([f"envs/{env}"], root) is None:
+        return None
+    return files_hash([f"envs/{env}", *SHARED_ENV_CODE], root)
 
 
 def files_hash(paths: list[str], root: Path = ROOT) -> str | None:

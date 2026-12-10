@@ -1,7 +1,115 @@
 [
   {
+    "name": "add_subtask",
+    "description": "Add a subtask, one step of a task's checklist. It starts not done. Returns the new subtask\n    with its id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "description": "The id of the task, from list_tasks",
+          "title": "Task Id",
+          "type": "integer"
+        },
+        "title": {
+          "description": "What the step is, at most 200 characters",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "title"
+      ],
+      "title": "add_subtaskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "add_subtaskOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_tags",
+    "description": "Add one or more tags to a task. A tag is up to 30 lowercase letters, digits and hyphens,\n    and a task has at most 10. A tag the task already has is left as it is. Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "description": "The id of the task, from list_tasks",
+          "title": "Task Id",
+          "type": "integer"
+        },
+        "tags": {
+          "description": "The tags to add: lowercase letters, digits and hyphens, e.g. phone or follow-up",
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        }
+      },
+      "required": [
+        "task_id",
+        "tags"
+      ],
+      "title": "add_tagsArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "add_tagsOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "complete_subtask",
+    "description": "Tick off one subtask. Its task is left as it is: to mark the task itself done, use\n    complete_task. Ticking off a subtask that is already done changes nothing. Returns the\n    subtask.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "subtask_id": {
+          "description": "The id of the subtask, from get_task",
+          "title": "Subtask Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subtask_id"
+      ],
+      "title": "complete_subtaskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "complete_subtaskOutput",
+      "type": "object"
+    }
+  },
+  {
     "name": "complete_task",
-    "description": "Mark one task as done. Completing a task that is already done changes nothing.\n    Returns the task.",
+    "description": "Mark one task as done. Its subtasks are left as they are. Completing a task that is\n    already done changes nothing. Returns the task.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -75,6 +183,35 @@
           "description": "Optional extra details",
           "title": "Notes",
           "type": "string"
+        },
+        "tags": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional tags: lowercase letters, digits and hyphens, e.g. phone or follow-up",
+          "title": "Tags"
+        },
+        "remind_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional reminder, a local date and time: YYYY-MM-DD HH:MM",
+          "title": "Remind At"
         }
       },
       "required": [
@@ -98,8 +235,39 @@
     }
   },
   {
+    "name": "delete_subtask",
+    "description": "Permanently delete one subtask. Its task is left as it is. Returns the deleted\n    subtask.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "subtask_id": {
+          "description": "The id of the subtask, from get_task",
+          "title": "Subtask Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subtask_id"
+      ],
+      "title": "delete_subtaskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "delete_subtaskOutput",
+      "type": "object"
+    }
+  },
+  {
     "name": "delete_task",
-    "description": "Permanently delete a task. This cannot be undone. To finish a task, use\n    complete_task instead. Returns the deleted task.",
+    "description": "Permanently delete a task, and its subtasks with it. This cannot be undone. To finish a\n    task, use complete_task instead. Returns the deleted task.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -129,8 +297,39 @@
     }
   },
   {
+    "name": "get_task",
+    "description": "Everything about one task: its list, title, notes, due date, priority, whether it is done,\n    its tags, its reminder (remind_at, YYYY-MM-DD HH:MM, or null) and its subtasks, each with\n    its id, title and whether it is done.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "description": "The id of the task, from list_tasks",
+          "title": "Task Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "get_taskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "get_taskOutput",
+      "type": "object"
+    }
+  },
+  {
     "name": "list_tasks",
-    "description": "List tasks, optionally filtered. Returns today's date and, for each task, its id, list,\n    title, due date (YYYY-MM-DD, or null if it has none), priority and whether it is done.\n    A task is overdue when it is not done and its due date is before today.",
+    "description": "List tasks, optionally filtered. Returns today's date, the current local time (now) and,\n    for each task, its id, list, title, due date (YYYY-MM-DD, or null if it has none), priority\n    and whether it is done; and, when it has them, its notes, tags, reminder (remind_at,\n    YYYY-MM-DD HH:MM) and how many of its subtasks are done. A task is overdue when it is not\n    done and its due date is before today. To see a task's subtasks, use get_task.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -190,6 +389,19 @@
           "default": null,
           "description": "Only tasks with this priority",
           "title": "Priority"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only tasks with this tag",
+          "title": "Tag"
         }
       },
       "title": "list_tasksArguments"
@@ -209,8 +421,147 @@
     }
   },
   {
+    "name": "remove_tags",
+    "description": "Remove one or more tags from a task. Removing a tag the task doesn't have is an error that\n    lists the tags it has. Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "description": "The id of the task, from list_tasks",
+          "title": "Task Id",
+          "type": "integer"
+        },
+        "tags": {
+          "description": "The tags to remove",
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        }
+      },
+      "required": [
+        "task_id",
+        "tags"
+      ],
+      "title": "remove_tagsArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "remove_tagsOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "rename_subtask",
+    "description": "Change a subtask's title. Returns the subtask.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "subtask_id": {
+          "description": "The id of the subtask, from get_task",
+          "title": "Subtask Id",
+          "type": "integer"
+        },
+        "title": {
+          "description": "The new title, at most 200 characters",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subtask_id",
+        "title"
+      ],
+      "title": "rename_subtaskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "rename_subtaskOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "reopen_subtask",
+    "description": "Untick one subtask, so it is not done again. Its task is left as it is. Returns the\n    subtask.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "subtask_id": {
+          "description": "The id of the subtask, from get_task",
+          "title": "Subtask Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subtask_id"
+      ],
+      "title": "reopen_subtaskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "reopen_subtaskOutput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "reopen_task",
+    "description": "Mark a finished task as not done again. Its subtasks are left as they are. Reopening a\n    task that is not done changes nothing. Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "description": "The id of the task, from list_tasks",
+          "title": "Task Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "title": "reopen_taskArguments"
+    },
+    "outputSchema": {
+      "properties": {
+        "result": {
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "title": "reopen_taskOutput",
+      "type": "object"
+    }
+  },
+  {
     "name": "update_task",
-    "description": "Change a task's title, list, due date, priority or notes. Only the fields you pass\n    change. To mark a task done, use complete_task instead. Returns the updated task.",
+    "description": "Change a task's title, list, due date, priority, notes or reminder. Only the fields you\n    pass change. To mark a task done, use complete_task; to change its tags, use add_tags or\n    remove_tags. Returns the updated task.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -288,6 +639,19 @@
           "default": null,
           "description": "New notes; replaces the old notes",
           "title": "Notes"
+        },
+        "remind_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "New reminder, a local date and time: YYYY-MM-DD HH:MM; an empty string removes the reminder",
+          "title": "Remind At"
         }
       },
       "required": [

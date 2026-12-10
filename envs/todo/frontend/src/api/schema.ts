@@ -28,7 +28,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Today */
+        /**
+         * Today
+         * @description The world's clock: its date, its local date and time, and its name.
+         */
         get: operations["today_meta_today_get"];
         put?: never;
         post?: never;
@@ -84,7 +87,10 @@ export interface paths {
         get: operations["get_task_tasks__task_id__get"];
         put?: never;
         post?: never;
-        /** Delete Task */
+        /**
+         * Delete Task
+         * @description Its subtasks go with it (ON DELETE CASCADE).
+         */
         delete: operations["delete_task_tasks__task_id__delete"];
         options?: never;
         head?: never;
@@ -101,7 +107,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Complete Task */
+        /**
+         * Complete Task
+         * @description Its subtasks are left as they are.
+         */
         post: operations["complete_task_tasks__task_id__complete_post"];
         delete?: never;
         options?: never;
@@ -118,8 +127,120 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reopen Task */
+        /**
+         * Reopen Task
+         * @description Its subtasks are left as they are.
+         */
         post: operations["reopen_task_tasks__task_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tasks/{task_id}/tags/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Tags
+         * @description A tag the task already has changes nothing.
+         */
+        post: operations["add_tags_tasks__task_id__tags_add_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tasks/{task_id}/tags/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Tags
+         * @description Removing a tag the task doesn't have is refused, naming the tags it has.
+         */
+        post: operations["remove_tags_tasks__task_id__tags_remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tasks/{task_id}/subtasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Subtask */
+        post: operations["add_subtask_tasks__task_id__subtasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/subtasks/{subtask_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Subtask */
+        delete: operations["delete_subtask_subtasks__subtask_id__delete"];
+        options?: never;
+        head?: never;
+        /** Rename Subtask */
+        patch: operations["rename_subtask_subtasks__subtask_id__patch"];
+        trace?: never;
+    };
+    "/subtasks/{subtask_id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete Subtask */
+        post: operations["complete_subtask_subtasks__subtask_id__complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/subtasks/{subtask_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen Subtask */
+        post: operations["reopen_subtask_subtasks__subtask_id__reopen_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -163,6 +284,13 @@ export interface components {
             actor: "agent" | "ui" | "api";
             /** Action */
             action: string;
+            /**
+             * Row Table
+             * @enum {string}
+             */
+            row_table: "tasks" | "subtasks";
+            /** Row Id */
+            row_id: number;
             /** Task Id */
             task_id: number;
             /** Before */
@@ -178,6 +306,32 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** Subtask */
+        Subtask: {
+            /** Id */
+            id: number;
+            /** Task Id */
+            task_id: number;
+            /** Title */
+            title: string;
+            /** Done */
+            done: boolean;
+        };
+        /** SubtaskCreate */
+        SubtaskCreate: {
+            /** Title */
+            title: string;
+        };
+        /** SubtaskUpdate */
+        SubtaskUpdate: {
+            /** Title */
+            title: string;
+        };
+        /** Tags */
+        Tags: {
+            /** Tags */
+            tags: string[];
         };
         /** Task */
         Task: {
@@ -198,6 +352,10 @@ export interface components {
             priority: "low" | "medium" | "high";
             /** Done */
             done: boolean;
+            /** Tags */
+            tags: string[];
+            /** Remind At */
+            remind_at: string | null;
             /** Completed At */
             completed_at: string | null;
             /**
@@ -210,6 +368,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Subtasks */
+            subtasks: components["schemas"]["Subtask"][];
         };
         /** TaskCreate */
         TaskCreate: {
@@ -230,6 +390,17 @@ export interface components {
              * @default
              */
             notes: string;
+            /**
+             * Tags
+             * @description Normalised: trimmed, lowercased, sorted
+             * @default []
+             */
+            tags: string[];
+            /**
+             * Remind At
+             * @description World-local, YYYY-MM-DD HH:MM
+             */
+            remind_at?: string | null;
         };
         /** TaskList */
         TaskList: {
@@ -250,14 +421,11 @@ export interface components {
             priority?: ("low" | "medium" | "high") | null;
             /** Notes */
             notes?: string | null;
-        };
-        /** Today */
-        Today: {
             /**
-             * Today
-             * Format: date
+             * Remind At
+             * @description World-local, YYYY-MM-DD HH:MM
              */
-            today: string;
+            remind_at?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -271,6 +439,21 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WorldClock */
+        WorldClock: {
+            /**
+             * Today
+             * Format: date
+             */
+            today: string;
+            /**
+             * Now
+             * Format: date-time
+             */
+            now: string;
+            /** World */
+            world: string;
         };
     };
     responses: never;
@@ -318,7 +501,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Today"];
+                    "application/json": components["schemas"]["WorldClock"];
                 };
             };
         };
@@ -351,6 +534,8 @@ export interface operations {
                 /** @description Only tasks due strictly before this date */
                 due_before?: string | null;
                 priority?: ("low" | "medium" | "high") | null;
+                /** @description Only tasks with this tag */
+                tag?: string | null;
             };
             header?: never;
             path?: never;
@@ -567,6 +752,253 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_tags_tasks__task_id__tags_add_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-actor"?: "agent" | "ui" | "api";
+            };
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Tags"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_tags_tasks__task_id__tags_remove_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-actor"?: "agent" | "ui" | "api";
+            };
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Tags"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_subtask_tasks__task_id__subtasks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-actor"?: "agent" | "ui" | "api";
+            };
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubtaskCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subtask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_subtask_subtasks__subtask_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-actor"?: "agent" | "ui" | "api";
+            };
+            path: {
+                subtask_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subtask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_subtask_subtasks__subtask_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-actor"?: "agent" | "ui" | "api";
+            };
+            path: {
+                subtask_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubtaskUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subtask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complete_subtask_subtasks__subtask_id__complete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-actor"?: "agent" | "ui" | "api";
+            };
+            path: {
+                subtask_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subtask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_subtask_subtasks__subtask_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-actor"?: "agent" | "ui" | "api";
+            };
+            path: {
+                subtask_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subtask"];
                 };
             };
             /** @description Validation Error */

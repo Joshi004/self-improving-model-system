@@ -1,8 +1,8 @@
 # Phase 3 implementation: stacks, batches and the first task set
 
 **Status:** in progress. 3.0–3.3 closed (2026-12-10). 3.4 rebuilt into 3.4a–3.4e around worlds and a gate
-(2026-12-10, research and design in `notes/notes05.md` §2). D1–D6, D9, D16 and D17 decided, D15 in part; the rest
-are open, each with a recommendation.
+(2026-12-10, research and design in `notes/notes05.md` §2). D1–D6, D9, D10 and D16–D18 decided, D15 in part; the
+rest are open, each with a recommendation. 3.4a in progress.
 
 **What this is:** the zoomed-in plan for Phase 3 of `docs/03-trajectory-framework-plan.md`, split into sub-phases
 (3.0 to 3.9) that are built and closed one after another.
@@ -92,7 +92,7 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | 3.1 | Stacks: several copies of an env; `foundry run --stack`; one attempt per stack | M | D2, D3 | ✅ |
 | 3.2 | Batches: `foundry batch run`, parallel attempts, the batch record, retry, resume | M | D4, D5 | ✅ |
 | 3.3 | Report and sample: pass rates per task × model; picking attempts to read | S | — | ✅ |
-| 3.4a | The to-do app grows (reopen, tags, subtasks, reminders), gets its own clock; tools frozen | M | D10, D18; look at the page | ⬜ |
+| 3.4a | The to-do app grows (reopen, tags, subtasks, reminders), gets its own clock; tools frozen | M | D10, D18; look at the page | 🔄 |
 | 3.4b | Worlds, the mechanics: reset and runs take a world; the stamp shows its day and time | M | — | ⬜ |
 | 3.4c | Worlds, the generator: 50 worlds from reviewed word lists | M | review the word lists and a few worlds | ⬜ |
 | 3.4d | The gate: reference and wrong solutions, `foundry gate`, batches spread over worlds | M | — (D16 decided) | ⬜ |
@@ -133,7 +133,7 @@ Size is relative: S small, M medium, L large. The L ones are large mostly becaus
 | D7 | How verifiers match text the model writes (a new task's title, an edited note) | 3.4e | Exact after normalising case, spaces and a trailing full stop | — |
 | D8 | Tasks whose right answer is to change nothing (an impossible request) | 3.4e | Leave them out of Phase 3 | — |
 | D9 | The to-do app's MCP tools | 3.4a | Enrich the app first, then freeze its tools | Enrich first (reopen, tags, subtasks, reminders with a time), then freeze; in Phase 3 a missing tool can still be added with your OK, and the list is frozen again; a later task pipeline never adds tools (2026-12-10) |
-| D10 | The to-do task list | 3.4a | Claude redrafts Appendix A for the grown app and the worlds | — |
+| D10 | The to-do task list | 3.4a | Claude redrafts Appendix A for the grown app and the worlds | Appendix A as redrafted: todo/002–011, the long one (011) last and allowed to move (2026-12-10) |
 | D11 | The second app | 3.5 | Calendar | — |
 | D12 | What the 200 attempts are | 3.7 | Every task × (glm-5.3 × 5, glm-5.3-flash × 3, the local student × 3) | — |
 | D13 | Run the 200 from a committed tree only | 3.7 | Yes | — |
@@ -141,7 +141,7 @@ Size is relative: S small, M medium, L large. The L ones are large mostly becaus
 | D15 | docs/03's two optional items: seed dates relative to "today", and faster resets (a template database) | 3.4b, 3.7 | Dates now, with the worlds; the template database after the pilot | In part: dates relative to the world's today, and today with a time varying per world, built in 3.4b–3.4c (2026-12-10). The template database stays with the 3.7 pilot |
 | D16 | Gate rules with worlds | 3.4d | See the reason below | As recommended, with rule 2's refinement (2026-12-10) |
 | D17 | Difficulty levels on tasks | 3.4e | None | None: pass rates per task × model take their place (2026-12-10) |
-| D18 | The to-do app's data model and tools: tags, subtasks, reminders, the world's clock | 3.4a | Claude proposes them at the start of 3.4a, within the constraints in its *Builds* | — |
+| D18 | The to-do app's data model and tools: tags, subtasks, reminders, the world's clock | 3.4a | Claude proposes them at the start of 3.4a, within the constraints in its *Builds* | As proposed in 3.4a's *Decided (D18)*: 14 tools, one per subtask action; task timestamps stay real time and out of every tool's output (2026-12-10). The page edits everything the tools can (owner, 2026-12-10, replacing "show only") |
 
 **Reasons:**
 
@@ -654,7 +654,7 @@ batch.
 
 It is built in five parts, closed one after another.
 
-## 3.4a The to-do app grows ⬜
+## 3.4a The to-do app grows 🔄
 
 **Goal:** the to-do app gains what more varied tasks need (reopen, tags, subtasks, reminders with a time) and its
 own clock. Then its tool list is frozen: tasks choose from these tools and never add their own (D9).
@@ -664,6 +664,36 @@ own clock. Then its tool list is frozen: tasks choose from these tools and never
   the tools it needs, the items its prompt names, and the situations it needs in a world.
 - **D18:** the data model and the tools that list needs. Claude proposes them, within the constraints below; you
   agree.
+
+**Decided (D18, 2026-12-10):**
+- **Schema:**
+  - `sims_world (name text PRIMARY KEY, now timestamp(0))`: the world's name (`wNNN`) and its local date and time,
+    fixed for the attempt; one row only (a unique index on `((true))`).
+  - `tasks.tags text[]`: lowercase, unique and sorted, enforced by a CHECK. Each tag is 1–30 characters of
+    `a-z 0-9 -`, at most 10 per task.
+  - `tasks.remind_at timestamp(0)`: world-local, whole minutes, null when there is none.
+  - `subtasks (id, task_id → tasks ON DELETE CASCADE, title, done)`, ordered by id.
+  - `activity` gains `row_table` (`tasks` or `subtasks`) and `row_id`; it keeps `task_id` for the page. Tag
+    changes are `update`s of the task.
+- **Timestamps:** `created_at`, `updated_at` and `completed_at` stay real-time bookkeeping and out of every tool's
+  output (a test pins it). The world's clock is frozen during an attempt, so `updated_at` would stop moving, and the
+  page's change highlighting relies on it.
+- **The library:** `Deleted(task)` covers the subtask rows its cascade removes; a cascade under an unexpected
+  deletion is folded into the parent's reason. `World` reads cascades from Postgres's foreign keys. `verify.toml`'s
+  `[activity]` names a `table_column`; the template's fixed `row_table` form keeps working.
+- **The 14 tools:**
+  - `list_tasks` gains a tag filter, and shows tags, the reminder and a subtask count; the top level gains `now`;
+  - `create_task` gains tags and a reminder; `update_task` gains a reminder (an empty string clears it);
+  - `get_task`, `reopen_task`, `add_tags`, `remove_tags`;
+  - `add_subtask`, `complete_subtask`, `reopen_subtask`, `rename_subtask`, `delete_subtask`;
+  - `complete_task` leaves subtasks alone; `delete_task` deletes them.
+- **No people directory.** 3.5's calendar starts its own.
+- **The page** shows the world's date and time, and does everything the tools can (owner, 2026-12-10, replacing
+  "show only"):
+  - it creates a task with every field: notes, tags and a reminder included;
+  - it adds and removes tags, and sets, changes and clears reminders;
+  - it adds, ticks, unticks, renames and deletes subtasks;
+  - it filters by status, priority and tag, besides the list.
 
 **Builds:**
 - **The data model** (D18). The constraints that make it fit the verifier library:
@@ -726,8 +756,8 @@ world it ran on.
 **Builds:**
 - **Worlds are files.** `envs/todo/db/seed.sql` becomes `envs/todo/worlds/w000.sql`, its clock at Thursday
   2026-12-03 10:00. A new database loads w000.
-- **One clock.** `SIMS_TODAY` goes (compose, the backend, control, `.env.example`). The backend and control read
-  the world's clock from `sims_world`.
+- **One clock.** `SIMS_TODAY` goes (compose, control, `.env.example`). Control reads the world's clock from
+  `sims_world`, as the backend has done since 3.4a (`/meta/today` returns `{today, now, world}`).
 - **Control:**
   - `/reset` takes `{"world": "w007"}`, and loads w000 when there is no body, so the gate tests and plain terminal
     runs work as before;
@@ -771,9 +801,18 @@ world it ran on.
   - titles and notes, from word lists in `envs/todo/worlds/words/`;
   - due dates, relative to the world's today, and some tasks with none;
   - which tasks are done, their priority, tags, subtasks and reminders.
-- **What it guarantees:** the items D10's prompts name (the birthday gift task, the dry-cleaning note, ...) appear
-  in most worlds, with their own ids, lists and dates. Situations such as "due today" or "overdue but done" come by
-  chance, so some worlds have no trap for a given task, as in real use (D6).
+- **What it guarantees:** the items D10's prompts name appear in most worlds, with their own ids, lists and dates
+  (Appendix A):
+  - the birthday gift task, outside Home;
+  - the dry-cleaning task, with a note `Ticket NNNN.` and more text after it;
+  - the library-books task, done, usually with done subtasks;
+  - urgent tags on done tasks and on open ones;
+  - tasks in all three subtask states: all done, some done, none;
+  - tasks due tomorrow, with and without reminders;
+  - overdue tasks in several lists.
+
+  Situations such as "due today" or "overdue but done" come by chance, so some worlds have no trap for a given
+  task, as in real use (D6).
 - **The word lists:** written by Claude, reviewed by you. They are what the model reads in every trajectory.
 - **The worlds are committed**, not only the generator. A world changes only through a visible diff, and the env
   hash covers the files, so stacks restart when they change.
@@ -915,8 +954,7 @@ situations it needs); the data model and the tools that list needs.
   all-day events; a `get_event` tool beside `list_events`; `find_free_time` built, and offered or not per task;
   attendees chosen from a fixed people directory (by email, with a `find_people` tool), so names can't be
   misspelt. Recurrence is still open.
-- People: if 3.4 adds a people directory to the to-do world, the calendar reuses its design. Check this when 3.4
-  is done.
+- People: 3.4a added no people directory to the to-do world (D18), so the calendar designs its own.
 
 **Check:**
 - Its tests pass.
@@ -1094,25 +1132,45 @@ or 7.
 
 ---
 
-## Appendix A: draft to-do tasks (for D10)
+## Appendix A: the to-do tasks (D10)
 
-Checked against today's seed (today is Thursday 2026-12-03). This is a draft to react to: the list, the wording
-and the answers are settled in 3.4a (D10), where it is redrafted for the grown app (tags, subtasks, reminders), for
-worlds (prompts that name an item need it in most worlds; dates become date slots) and with each task's tools.
-Notes are already shown by `list_tasks`, so task 8 needs no new tool.
+Agreed on 2026-12-10, redrafted from the first draft for the grown app (tags, subtasks, reminders) and for worlds.
+What each task needs, not its final wording: prompts, verifiers and solutions are written in 3.4e. `{…}` is a date
+slot (3.4e), shown as it renders on w000 (today is Thursday 2026-12-03, 10:00).
 
-| # | Prompt (draft) | Skill | Right end state | Traps | Needs |
+| # | Prompt (draft) | Skill | Tools it needs | Item it names | Situations it needs (traps) |
 |---|---|---|---|---|---|
-| 1 | Add "Call the plumber" to my Home list, due Friday 11 December, high priority. | create with exact fields | one new Home task, due 12-11, high | wrong list or date; editing other tasks | D7 |
-| 2 | Every overdue task: move its due date one week later than it is now. | date arithmetic per task, across lists | 1 → 12-07, 5 → 12-05, 6 → 12-08, 11 → 12-06 | 3, 7 and 13 are done; 8 is due today | |
-| 3 | Delete all my finished tasks. | delete by a rule | 3, 7 and 13 deleted | open tasks | |
-| 4 | Move the birthday gift task to my Home list. | find a task by description | 12 moved to Home | (an easy task) | |
-| 5 | Make every open task due between today and Saturday 12 December high priority. | date window | 2 and 8 high | 12 is high already; 1 is overdue; 3 is done | |
-| 6 | Remove the due date from every low-priority task in my Home list. | filter by list and priority | 8 and 9 with no due date | 10 has none already | |
-| 7 | Add three things to Errands, all due Saturday 5 December: buy stamps, collect the parcel, get a haircut. | several creates | three new Errands tasks | duplicates; wrong list | D7 |
-| 8 | The dry-cleaning ticket is 4417, not 4471: fix the note. | read a note, then edit it | 11's note says 4417 | changing the rest of the note | D7; a tool that shows notes (D9) |
-| 9 | I didn't return the library books after all: reopen that task, due Saturday 5 December. | reopen and edit | 13 open, due 12-05 | | a reopen tool (D9) |
-| 10 | A long task over a bigger Work list (to be designed), sized so a run must summarise at the student's 32K window. | many steps; summaries | | | D6; a higher `max_tool_rounds` |
+| 002 | Add "Call the plumber" to my Home list, due {+8d} (Friday 11 December), high priority, tagged phone, with a reminder at 9am that day. | create with exact fields | create_task | — | none. Traps: wrong list, wrong date, reminder on the wrong day, a different tag spelling, duplicates (D7) |
+| 003 | Push every overdue task back one week from its current due date. | date arithmetic per task, across lists | list_tasks, update_task | — | overdue open tasks in ≥2 lists. Traps: overdue but done; due today; "a week from today" |
+| 004 | Delete every finished task in my Errands list. | delete by a rule, with cascade | list_tasks, delete_task | — | a done Errands task, ideally with subtasks. Traps: done tasks in other lists; an open Errands task whose subtasks are all done |
+| 005 | Move the birthday gift task to my Home list and give it a subtask "Wrap it". | find by description, then two kinds of change | list_tasks, update_task, add_subtask | the birthday gift task | that task is not in Home. Traps: creating a new task; the subtask on the wrong task (D7) |
+| 006 | Take the urgent tag off every task I've already finished. | tags by a rule | list_tasks (tag filter), remove_tags | — | done tasks tagged urgent. Traps: open urgent tasks; the other tags of done tasks |
+| 007 | The ticket number in my dry-cleaning note has its last two digits the wrong way round. Fix it. | read a note, then edit it exactly | list_tasks or get_task, update_task | the dry-cleaning task | a ticket whose last two digits differ. Traps: rewriting the rest of the note; swapping the wrong digits |
+| 008 | I didn't return the library books after all: reopen that task and make it due {next saturday} (Saturday 5 December). | reopen and edit | list_tasks, reopen_task, update_task | the library-books task | that task is done. Traps: a new task instead of reopening; reopening its subtasks too |
+| 009 | Any open task whose subtasks are all ticked off: mark the task itself done. | read subtasks, then a rule | list_tasks (subtask counts), complete_task | — | an open task with all subtasks done. Traps: some subtasks open; no subtasks at all |
+| 010 | For every open task due tomorrow, set a reminder for 8am tomorrow. | reminders, with times | list_tasks, update_task | — | an open task due tomorrow. Traps: done and due tomorrow; due today; an existing reminder at another time |
+| 011 | Long task: a weekly review over every list, sized so a run must summarise at the student's 32K window. | many steps; summaries | only the tools above | — | worlds with 30+ tasks, from the generator. Designed last in 3.4e; may move if the sizing doesn't work |
+
+Dropped from the first draft because they repeat other tasks' skills: the date window, removing due dates by list
+and priority, and three creates at once.
+
+**What w000 gains** for these tasks' hand gates. todo/001's answer stays tasks 5 and 6: no existing task's list,
+due date or done flag changes.
+- `sims_world`: `('w000', '2026-12-03 10:00')`.
+- Tags: 1 finance, urgent · 2 meeting · 3 (done) urgent · 5 bills · 6 repair · 7 (done) safety, urgent ·
+  9 phone, repair · 12 shopping · 14 bills, urgent.
+- Subtasks:
+  - 2: two done, one open;
+  - 7 (done): one, done;
+  - 13 (done): two, done;
+  - 14: one done, one open;
+  - 15 (open): two, both done (009's target).
+- Reminders: 5 at 2026-11-28 09:00 · 12 at 2026-12-09 18:00 · 14 at 2026-12-18 09:00.
+- Task 11's note becomes "Ticket 4471. Two shirts and a coat."
+- New tasks, all due tomorrow (2026-12-04):
+  - 16: Work, open, reminder 2026-12-04 17:00;
+  - 17: Errands, done;
+  - 18: Home, open, low priority (not overdue, so todo/001 is unaffected).
 
 ---
 
@@ -1126,3 +1184,6 @@ Notes are already shown by `list_tasks`, so task 8 needs no new tool.
 | 2026-12-10 | D4 (`--parallel` 4, counted over every env) and D5 (retry INFRA once) decided; one K per batch. 3.2 closed. `foundry run` gains `--batch`, `--attempt-id` and `--image`, and a busy stack now exits 4 (3.1 had it at 1) |
 | 2026-12-10 | 3.3 closed. Added from the owner: the task check (a task edited during an attempt makes it INFRA). The report keeps a task's versions in separate rows; `review.md` is never written over |
 | 2026-12-10 | 3.4 rebuilt after research and discussion (`notes/notes05.md` §2): split into 3.4a–3.4e (the app grows, world mechanics, the generator, the gate, the tasks). D6 (worlds), D9 (enrich, then freeze), D16 (gate rules) and D17 (no difficulty levels) decided, D15 in part ("today" with a time varies per world); D18 added; D10 moved to 3.4a, D7 and D8 to 3.4e. Found in review: the runner required the env's tools to equal the task's, which 3.4a changes. Moved into 3.4a from `docs/deferred.md`: `src/sims/verify` in a stack's stamp. 3.5 and 3.6 follow the same design (the template first, the calendar's worlds); 3.7 adds the report's split over worlds |
+| 2026-12-10 | 3.4a started. D10 (Appendix A redrafted: todo/002–011, the w000 additions, what the generator must place) and D18 (the data model and 14 tools; the page shows the new fields but doesn't edit them; task timestamps stay real time and hidden) decided |
+| 2026-12-10 | 3.4a: the page now does everything the tools can (create with every field; tags, reminders, subtasks; filters by status, priority and tag), at the owner's request; the deferred item for it is removed |
+| 2026-12-10 | 3.4a: the page redesigned at the owner's request: a top bar with the clock and New task (a dialog), a filter bar, read-only rows that open a task details panel, the activity column kept |

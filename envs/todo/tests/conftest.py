@@ -1,4 +1,6 @@
 """Tests run against a running stack: `docker compose up -d --build` in envs/todo first.
+After a change to db/ (the schema or the seed), `docker compose down -v` before it: Postgres loads
+them only into an empty volume, so a running stack keeps the old schema.
 
 Each test starts from a freshly reset world (through the control door).
 """

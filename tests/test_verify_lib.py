@@ -207,3 +207,137 @@ def test_diff_lists_each_row_once_in_order():
         ("tasks", 5, "changed"),
         ("tasks", 9, "changed"),
     ]
+
+
+# --- cascades: rows deleted with their parent -----------------------------------------------
+
+CASCADE_SEED = {
+    "tasks": {
+        1: {"id": 1, "title": "Library books", "done": True},
+        2: {"id": 2, "title": "Passport photos", "done": False},
+    },
+    "subtasks": {
+        10: {"id": 10, "task_id": 1, "title": "Find the card", "done": True},
+        11: {"id": 11, "task_id": 1, "title": "Pay the fee", "done": True},
+        12: {"id": 12, "task_id": 2, "title": "Find a booth", "done": False},
+    },
+    "notes": {100: {"id": 100, "subtask_id": 10, "body": "in the drawer"}},
+}
+CASCADES = [("notes", "subtask_id", "subtasks"), ("subtasks", "task_id", "tasks")]
+
+
+def cascade_world(**deleted):
+    now = copy.deepcopy(CASCADE_SEED)
+    for table, keys in deleted.items():
+        for key in keys:
+            del now[table][key]
+    return now
+
+
+def run_cascade(now, expected, cascades=CASCADES):
+    return evaluate(CASCADE_SEED, now, expected, cascades=cascades)
+
+
+def test_deleting_a_parent_covers_the_rows_deleted_with_it_at_any_depth():
+    now = cascade_world(tasks=[1], subtasks=[10, 11], notes=[100])
+    assert not failed(run_cascade(now, [Deleted("tasks", 1)]))
+
+
+def test_without_the_cascade_the_child_rows_are_side_effects():
+    now = cascade_world(tasks=[1], subtasks=[10, 11], notes=[100])
+    ev = run_cascade(now, [Deleted("tasks", 1)], cascades=[])
+    assert ev.unexpected == [
+        "unexpected: notes 100 was deleted",
+        "unexpected: subtasks 10 ('Find the card') was deleted",
+        "unexpected: subtasks 11 ('Pay the fee') was deleted",
+    ]
+
+
+def test_an_unexpected_parent_deletion_names_its_children_in_one_reason():
+    now = cascade_world(tasks=[1], subtasks=[10, 11], notes=[100])
+    ev = run_cascade(now, [])
+    assert ev.unexpected == [
+        "unexpected: tasks 1 ('Library books') was deleted, and with it notes 100; subtasks 10, 11"
+    ]
+
+
+def test_a_child_deleted_on_its_own_is_unexpected():
+    ev = run_cascade(cascade_world(subtasks=[12]), [Deleted("tasks", 1)])
+    assert "unexpected: subtasks 12 ('Find a booth') was deleted" in ev.unexpected
+    assert ev.missing == [
+        "missing: tasks 1 ('Library books') should be deleted, but it still exists"
+    ]
+
+
+def test_deleting_one_parent_does_not_cover_another_parents_children():
+    now = cascade_world(tasks=[1], subtasks=[10, 11, 12], notes=[100])
+    ev = run_cascade(now, [Deleted("tasks", 1)])
+    assert ev.unexpected == ["unexpected: subtasks 12 ('Find a booth') was deleted"]
+
+
+def test_a_changed_child_is_reported_as_its_own_table():
+    now = copy.deepcopy(CASCADE_SEED)
+    now["subtasks"][12]["done"] = True
+    ev = run_cascade(now, [])
+    assert ev.unexpected == ["unexpected: subtasks 12 ('Find a booth'): done changed false -> true"]
+
+
+# --- how values read in reasons ---------------------------------------------------------------
+
+
+def test_lists_and_times_read_plainly():
+    from datetime import datetime
+
+    from sims.verify.diff import show
+
+    assert show(["bills", "urgent"]) == "['bills', 'urgent']"
+    assert show([]) == "[]"
+    assert show(datetime(2026, 12, 4, 8, 0)) == "2026-12-04 08:00"
+    assert show(datetime(2026, 12, 4, 8, 0, 30)) == "2026-12-04 08:00:30"
+    assert show(date(2026, 12, 4)) == "2026-12-04"
+
+
+# --- World.touched(): which rows the activity log says were written -------------------------
+
+
+class _Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return self.rows
+
+
+class _FakeConn:
+    """Answers the two queries World makes before touched(): the table list and the log."""
+
+    def __init__(self, log_rows):
+        self.log_rows = log_rows
+        self.sql: list[str] = []
+
+    def execute(self, sql, params=None):
+        self.sql.append(sql)
+        if "pg_tables" in sql:
+            return _Rows([{"tablename": "activity"}])
+        return _Rows(self.log_rows)
+
+
+def test_touched_reads_the_table_each_activity_row_names():
+    from sims.verify import World
+
+    conn = _FakeConn([{"t": "tasks", "k": 5}, {"t": "subtasks", "k": 12}])
+    config = {
+        "activity": {"table": "activity", "table_column": "row_table", "row_column": "row_id"}
+    }
+    world = World(conn, date(2026, 12, 3), config)
+    assert world.touched() == [("tasks", 5), ("subtasks", 12)]
+    assert '"row_table" AS t, "row_id" AS k' in conn.sql[-1]
+
+
+def test_touched_with_one_fixed_table_still_works():
+    from sims.verify import World
+
+    conn = _FakeConn([{"k": 5}, {"k": 9}])
+    config = {"activity": {"table": "activity", "row_table": "items", "row_column": "item_id"}}
+    world = World(conn, date(2026, 12, 3), config)
+    assert world.touched() == [("items", 5), ("items", 9)]

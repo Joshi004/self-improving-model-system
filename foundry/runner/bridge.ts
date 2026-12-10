@@ -17,6 +17,10 @@
 // Tool definitions: the report also keeps the tool definitions the model was given, as the harness renders
 // them (toSdkTool), with the server's own listing and a hash, so every attempt can later be turned
 // into a training example with the definitions it really ran with.
+//
+// The allowlist: an env lists all its tools, and a task allows some of them (task.yaml). The bridge hands
+// the harness only the allowed ones, so the model is never offered the others and they are not in the
+// hash. A tool the task allows but the env doesn't list is the env's failure: setup fails (INFRA).
 
 import { createHash } from 'node:crypto'
 import { toSdkTool } from '../../vendor/qvac-harness/index.ts'
@@ -75,7 +79,8 @@ export interface BridgeOptions {
   readonly name: string
   // the env's MCP endpoint: the only URL the bridge will reach
   readonly url: string
-  // the tools the env must list, by the names the model sees (`<name>__<tool>`): no more, no fewer
+  // the task's allowlist, by the names the model sees (`<name>__<tool>`): the env must list every one,
+  // and its other tools are dropped, never offered
   readonly expectedTools: readonly string[]
   // McpPlugin's default is deferred: tool names first, schemas through tool_search
   readonly defer?: boolean
@@ -306,16 +311,16 @@ export function createBridge(options: BridgeOptions): Bridge {
         throw new BridgeSetupError(`the harness dropped tools it could not read at ${pinned}: ${dropped.join(', ')}`)
       }
 
-      const tools = listed.map((tool) => wrap(serverTool(server, tool, undefined)))
-      // the env and the task must agree on the tools; a difference is the env's, not the model's
-      const names = new Set(tools.map((tool) => tool.name))
+      const shaped = listed.map((tool) => serverTool(server, tool, undefined))
+      // every tool the task allows must be there; a missing one is the env's failure, not the model's
+      const names = new Set(shaped.map((tool) => tool.name))
       const expected = new Set(options.expectedTools)
       const missing = [...expected].filter((name) => !names.has(name))
-      const extra = [...names].filter((name) => !expected.has(name))
-      if (missing.length || extra.length) {
-        const parts = [missing.length && `missing ${missing.join(', ')}`, extra.length && `not in the task: ${extra.join(', ')}`]
-        throw new BridgeSetupError(`the tools at ${pinned} differ from the task's: ${parts.filter(Boolean).join('; ')}`)
+      if (missing.length) {
+        throw new BridgeSetupError(`the tools at ${pinned} lack the task's: missing ${missing.join(', ')}`)
       }
+      // the env's other tools are not the task's: the model is never offered them
+      const tools = shaped.filter((tool) => expected.has(tool.name)).map(wrap)
 
       const rendered = tools.map((tool) => toSdkTool(tool))
       toolsRecord = {

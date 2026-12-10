@@ -122,6 +122,32 @@ def test_no_env_hash_no_stack() -> None:
         stacks.stack_environ("todo", None, {})
 
 
+def test_the_env_hash_covers_the_verifier_library(tmp_path: Path) -> None:
+    """Control imports src/sims/verify once at start: a library change must make running stacks stale."""
+    from foundry.provenance import env_hash
+
+    files = {
+        "envs/todo/compose.yaml": "services: {}",
+        "envs/other/compose.yaml": "services: {}",
+        "src/sims/verify/world.py": "one",
+        "src/foundry/cli.py": "not env code",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+    before = env_hash("todo", tmp_path)
+    assert before and before == env_hash("todo", tmp_path)
+    (tmp_path / "src/foundry/cli.py").write_text("changed")
+    assert env_hash("todo", tmp_path) == before, "code no container runs changes nothing"
+    (tmp_path / "envs/other/compose.yaml").write_text("changed")
+    assert env_hash("todo", tmp_path) == before, "another env changes nothing"
+    (tmp_path / "src/sims/verify/world.py").write_text("two")
+    assert env_hash("todo", tmp_path) != before
+    assert env_hash("missing", tmp_path) is None, "no env folder, no hash, whatever the library"
+
+
 def test_the_compose_command_names_the_project_and_the_envs_file() -> None:
     command = stacks.compose_command(Stack("todo", "todo-s2"), "up", "-d")
     assert command == [

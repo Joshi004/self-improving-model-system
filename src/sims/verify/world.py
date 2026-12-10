@@ -5,7 +5,8 @@ the control service refuses any other result. So no verifier can skip the side-e
 
 `evaluate()` holds the rules and works on plain data (unit-tested without a database).
 `World` reads the data from Postgres: the seed snapshot (schema `sims_seed`, taken by the
-control service at every reset) and the live tables (schema `public`).
+control service at every reset), the live tables (schema `public`), and the foreign keys that
+delete child rows with their parent (ON DELETE CASCADE), so an expected Deleted(parent) covers them.
 """
 
 from __future__ import annotations
@@ -15,8 +16,11 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from .diff import Diff, Tables, diff_world, label, plain, show
+from .diff import Diff, Tables, _sort_key, diff_world, label, plain, show
 from .expect import Change, Created, Deleted, Expected
+
+# (child table, foreign-key column, parent table): child rows go when their parent row is deleted
+Cascade = tuple[str, str, str]
 
 SEED_SCHEMA = "sims_seed"
 _SEAL = object()  # marks a Verdict made by check(), so the control service can tell
@@ -52,15 +56,20 @@ def evaluate(
     skip_tables: Iterable[str] = (),
     skip_columns: Iterable[str] = (),
     touched: Iterable[tuple[str, Any]] = (),
+    cascades: Iterable[Cascade] = (),
 ) -> Evaluation:
     """Match the expected changes against everything that changed.
 
     touched: (table, key) pairs some write went to (from the activity log), for warnings.
+    cascades: (child, fk column, parent) foreign keys that delete child rows with their parent.
+      A deleted child row whose parent row was deleted too went with it: an expected
+      Deleted(parent) covers it, and an unexpected one names it in the parent's reason.
     """
     skipped_tables, skipped_columns = set(skip_tables), set(skip_columns)
     out = Evaluation(diffs=diff_world(seed, now, skipped_tables, skipped_columns))
     by_row = {(d.table, d.key): d for d in out.diffs}
     covered: set[tuple[str, Any]] = set()  # rows an expectation accounts for
+    went_with = _went_with(seed, by_row, cascades)  # deleted parent -> the deleted rows under it
 
     def not_compared(table: str, columns: Iterable[str]) -> list[str]:
         if table in skipped_tables:
@@ -110,6 +119,7 @@ def evaluate(
             diff = by_row.get((exp.table, exp.key))
             if diff is not None and diff.kind == "deleted":
                 covered.add((exp.table, exp.key))
+                covered.update(went_with.get((exp.table, exp.key), ()))
             else:
                 name = f"{exp.table} {exp.key}" + (
                     f" ({label(seed_row)})" if label(seed_row) else ""
@@ -141,9 +151,19 @@ def evaluate(
         else:
             raise TypeError(f"not an expected change: {exp!r} (use Change, Created or Deleted)")
 
+    under_a_parent = {row for rows in went_with.values() for row in rows}
     for diff in out.diffs:
-        if (diff.table, diff.key) not in covered:
-            out.unexpected.append(f"unexpected: {diff.describe()}")
+        row = (diff.table, diff.key)
+        if row in covered or row in under_a_parent:
+            continue  # a row that went with its parent is named in the parent's reason
+        reason = f"unexpected: {diff.describe()}"
+        children = [r for r in went_with.get(row, ()) if r not in covered]
+        if children:
+            reason += ", and with it " + "; ".join(
+                f"{table} " + ", ".join(str(key) for key in keys)
+                for table, keys in _by_table(children)
+            )
+        out.unexpected.append(reason)
 
     for table, key in sorted(set(touched), key=lambda tk: (tk[0], str(tk[1]))):
         if (table, key) in covered or (table, key) in by_row:
@@ -157,6 +177,48 @@ def evaluate(
 
 def _values(values: Mapping[str, Any]) -> str:
     return ", ".join(f"{c}={show(v)}" for c, v in values.items())
+
+
+def _went_with(
+    seed: Tables, by_row: Mapping[tuple[str, Any], Diff], cascades: Iterable[Cascade]
+) -> dict[tuple[str, Any], list[tuple[str, Any]]]:
+    """Each deleted row's deleted descendants, through the cascades, at any depth.
+
+    A child row counts as gone with its parent when both are deleted: the end state can't tell a
+    cascade from deleting the child first, and both mean the same.
+    """
+    parents: dict[str, list[tuple[str, str]]] = {}
+    for child, column, parent in cascades:
+        parents.setdefault(child, []).append((column, parent))
+
+    def deleted(row: tuple[str, Any]) -> bool:
+        diff = by_row.get(row)
+        return diff is not None and diff.kind == "deleted"
+
+    def deleted_parent(row: tuple[str, Any]) -> tuple[str, Any] | None:
+        seed_row = seed.get(row[0], {}).get(row[1]) or {}
+        for column, parent in parents.get(row[0], ()):
+            candidate = (parent, seed_row.get(column))
+            if deleted(candidate):
+                return candidate
+        return None
+
+    out: dict[tuple[str, Any], list[tuple[str, Any]]] = {}
+    for row in sorted((r for r in by_row if deleted(r)), key=lambda r: (r[0], *_sort_key(r[1]))):
+        seen = {row}
+        parent = deleted_parent(row)
+        while parent is not None and parent not in seen:  # every ancestor it went with
+            out.setdefault(parent, []).append(row)
+            seen.add(parent)
+            parent = deleted_parent(parent)
+    return out
+
+
+def _by_table(rows: Iterable[tuple[str, Any]]) -> list[tuple[str, list[Any]]]:
+    grouped: dict[str, list[Any]] = {}
+    for table, key in rows:
+        grouped.setdefault(table, []).append(key)
+    return sorted(grouped.items())
 
 
 # --- reading the world from Postgres -----------------------------------------------------
@@ -194,6 +256,22 @@ def has_snapshot(conn: Any) -> bool:
         "SELECT count(*) FROM information_schema.schemata WHERE schema_name = %s", (SEED_SCHEMA,)
     ).fetchone()
     return bool(_first(row))
+
+
+def cascades(conn: Any) -> list[Cascade]:
+    """The single-column foreign keys between public tables that delete with the parent."""
+    rows = conn.execute(
+        "SELECT child.relname AS child, a.attname AS fk_column, parent.relname AS parent "
+        "FROM pg_constraint c "
+        "JOIN pg_class child ON child.oid = c.conrelid "
+        "JOIN pg_class parent ON parent.oid = c.confrelid "
+        "JOIN pg_namespace n ON n.oid = child.relnamespace "
+        "JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] "
+        "WHERE c.contype = 'f' AND c.confdeltype = 'c' AND n.nspname = 'public' "
+        "AND cardinality(c.conkey) = 1 "
+        "ORDER BY 1, 2"
+    ).fetchall()
+    return [(r["child"], r["fk_column"], r["parent"]) for r in rows]
 
 
 def take_snapshot(conn: Any, skip_tables: Iterable[str] = ()) -> list[str]:
@@ -247,13 +325,21 @@ class World:
         return self._cache[(schema, table)]
 
     def touched(self) -> list[tuple[str, Any]]:
-        """Rows some write went to, from the env's activity log (if it declares one)."""
+        """Rows some write went to, from the env's activity log (if it declares one).
+
+        verify.toml's [activity] names the log `table` and its `row_column`, and either a
+        `table_column` (each row names the table it wrote) or a fixed `row_table` (one table).
+        """
         if not self.activity:
             return []
         a = self.activity
-        rows = self.conn.execute(
-            f"SELECT DISTINCT {_ident(a['row_column'])} AS k FROM public.{_ident(a['table'])}"
-        ).fetchall()
+        log, row = _ident(a["table"]), _ident(a["row_column"])
+        if "table_column" in a:
+            rows = self.conn.execute(
+                f"SELECT DISTINCT {_ident(a['table_column'])} AS t, {row} AS k FROM public.{log}"
+            ).fetchall()
+            return [(r["t"], r["k"]) for r in rows]
+        rows = self.conn.execute(f"SELECT DISTINCT {row} AS k FROM public.{log}").fetchall()
         return [(a["row_table"], r["k"]) for r in rows]
 
     def check(
@@ -265,7 +351,15 @@ class World:
         """PASS only if the task's own reasons are empty and exactly `expected` changed."""
         seed = {t: self.seed(t) for t in self._tables}
         now = {t: self.now(t) for t in self._tables}
-        ev = evaluate(seed, now, expected, self.skip_tables, self.skip_columns, self.touched())
+        ev = evaluate(
+            seed,
+            now,
+            expected,
+            self.skip_tables,
+            self.skip_columns,
+            self.touched(),
+            cascades(self.conn),
+        )
         all_reasons = [*reasons, *ev.setup, *ev.missing, *ev.unexpected]
         return Verdict(
             passed=not all_reasons,

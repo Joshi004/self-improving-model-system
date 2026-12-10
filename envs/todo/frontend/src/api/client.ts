@@ -4,6 +4,8 @@ import createClient from 'openapi-fetch'
 import type { components, paths } from './schema'
 
 export type Task = components['schemas']['Task']
+export type Subtask = components['schemas']['Subtask']
+export type WorldClock = components['schemas']['WorldClock']
 export type TaskList = components['schemas']['TaskList']
 export type Activity = components['schemas']['Activity']
 export type Priority = Task['priority']
