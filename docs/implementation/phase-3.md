@@ -1,6 +1,6 @@
 # Phase 3 implementation: stacks, batches and the first task set
 
-**Status:** in progress. 3.0 and 3.1 closed (2026-12-10). D1–D3 decided; D4–D15 are open, each with a recommendation.
+**Status:** in progress. 3.0–3.3 closed (2026-12-10). D1–D5 decided; D6–D15 are open, each with a recommendation.
 
 **What this is:** the zoomed-in plan for Phase 3 of `docs/03-trajectory-framework-plan.md`, split into sub-phases
 (3.0 to 3.9) that are built and closed one after another.
@@ -80,7 +80,7 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | 3.0 | Platform line: research what the harness's `platform` setting controls | S | decide D1 (any time before 3.7) | ✅ |
 | 3.1 | Stacks: several copies of an env; `foundry run --stack`; one attempt per stack | M | D2, D3 | ✅ |
 | 3.2 | Batches: `foundry batch run`, parallel attempts, the batch record, retry, resume | M | D4, D5 | ✅ |
-| 3.3 | Report and sample: pass rates per task × model; picking attempts to read | S | — | ⬜ |
+| 3.3 | Report and sample: pass rates per task × model; picking attempts to read | S | — | ✅ |
 | 3.4 | To-do tasks: about 9 new ones, each checked with a quick batch | L | D6–D10; sign off each verifier | ⬜ |
 | 3.5 | Second app, built from the template | L | D11; look at the app | ⬜ |
 | 3.6 | Second-app tasks: about 8 | L | sign off each verifier | ⬜ |
@@ -488,7 +488,7 @@ batch.
 
 ---
 
-## 3.3 Report and sample ⬜
+## 3.3 Report and sample ✅
 
 **Goal:** pass rates per task × model in the terminal, and a fair way to pick attempts to read by hand.
 
@@ -516,6 +516,10 @@ batch.
   `batches/<batch>/review.md`. It holds a table with the attempt id, task, model and label, empty columns for your
   verdict (good, bad, unsure) and your note, and the review checklist from 3.8 at the top.
 - **The end of a batch:** `foundry batch run` prints the report when it finishes.
+- **The task check** (added in 3.3, from the owner): control reads `verifier.py` afresh at every verify, so a task
+  edited while an attempt runs would judge it with code its record does not name. `foundry run` hashes the task
+  again after verify; if the hash differs from the one taken at the start, the attempt is INFRA ("task changed
+  during the attempt"), its verdict is not kept, and a batch retries it once on the new version.
 
 **How to read a pass rate:**
 - **The teacher at 0/5:** the task, its prompt or its verifier is probably wrong. Read the FAIL reasons first.
@@ -533,7 +537,40 @@ batch.
   - the sample's mix, and the same sample for the same seed.
 - The report of 3.2's batch agrees with its `attempt.json` files.
 
-**Result:**
+**Result:** closed 2026-12-10.
+- **Built:**
+  - `src/foundry/report.py`: the report (`foundry report`, `--json`, `--list` with `--label`, `--task`,
+    `--model`) and the sample (`foundry sample`), read only from `batch.json` and the `attempt.json` of the
+    attempts it names;
+  - `foundry batch run` and `batch resume` end with the report (it replaces 3.2's totals line);
+  - the task check in `foundry run` (`src/foundry/attempt.py`).
+- **How attempts count** (settled while building):
+  - the rate is PASS out of PASS + FAIL; INFRA never counts in it, and an entry that left no `attempt.json`
+    ("lost") counts as INFRA, with its reason;
+  - a retried attempt and its retry each count by their own label; the totals say how many were retried;
+  - entries not done yet are in no row, and the report says how many are left, with the resume command;
+  - medians (time, tokens, tool calls) are over PASS and FAIL only: an INFRA attempt was cut short. The batch's
+    total tokens count every attempt, INFRA included;
+  - the model is the entry's name (glm-5.3-flash), not `attempt.json`'s `model` (the harness's catalogue name).
+- **Changes from the plan:**
+  - A task that ran under more than one version in a batch gets one row per version (its 12-hex hash), never
+    added together, plus the warning. A single version other than the one the batch started with is warned
+    about too.
+  - INFRA reasons are listed under each row, like the FAIL reasons, with counts.
+  - Attempts that ran on other code than the batch recorded (local models use the code on disk) are warned about.
+  - `sample` takes `--fail N` (default 30 % of n, D14's 6 in 20), picks FAILs first, then one attempt for every
+    task not yet picked, then PASSes, each step spread over tasks and models, and says what it could not pick.
+    Without `--seed` it chooses one and writes it into `review.md`, with the command that repeats the pick.
+  - `review.md` gains a *Claude's note* column (for 3.8), and is never written over: it may hold your
+    verdicts. `--force` writes it anew.
+- **Check:**
+  - 402 Python tests pass (19 new in `tests/test_report.py`, 2 new for the task check), and the runner's 74.
+  - The reports of 3.2's three batches agree with their `attempt.json` files: counts per task × model and total
+    tokens, checked by a separate count.
+  - `foundry sample` with the same seed wrote the same `review.md`; a second run without `--force` was refused.
+  - By hand: `verifier.py` of todo/001 edited 3 s into a real attempt on glm-5.3-flash. The verifier said PASS,
+    the attempt was INFRA, exit 3, "task changed during the attempt: 69b76890e365 at start, 5e2063dff94f after
+    verify". The file was restored, and the next attempt PASSed.
 
 ---
 
@@ -734,6 +771,7 @@ or 7.
     data.
 - **Editing during a batch.**
   - Control loads verifiers fresh on every call, so editing a task while a batch runs changes verdicts mid-batch.
+    Since 3.3 an attempt whose task changed while it ran is INFRA, and the report gives each version its own row.
     The report warns about it.
   - A changed env makes its stacks stale, and the batch stops.
   - Rule: don't edit tasks or envs while a batch runs.
@@ -769,3 +807,4 @@ and the answers are settled in 3.4.
 | 2026-12-10 | 3.0 closed; D1 decided (the real host). 3.7's "the platform line, as decided" needs no work |
 | 2026-12-10 | D2 (reuse a pool) and D3 (Docker picks ports) decided; 3.1 closed. Added beyond the plan: SIGTERM handled as Ctrl-C, and a sweep of leftover runner containers before each attempt (a SIGKILLed run frees the lock but not its containers) |
 | 2026-12-10 | D4 (`--parallel` 4, counted over every env) and D5 (retry INFRA once) decided; one K per batch. 3.2 closed. `foundry run` gains `--batch`, `--attempt-id` and `--image`, and a busy stack now exits 4 (3.1 had it at 1) |
+| 2026-12-10 | 3.3 closed. Added from the owner: the task check (a task edited during an attempt makes it INFRA). The report keeps a task's versions in separate rows; `review.md` is never written over |

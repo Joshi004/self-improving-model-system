@@ -60,7 +60,9 @@ def main(argv: list[str]) -> int:
     )
     if adopt:
         batch.adopt_left_running(scheduler, print)
-    return scheduler.drive()
+    code = scheduler.drive()
+    batch.end_report(record, home, print)
+    return code
 
 
 if __name__ == "__main__":

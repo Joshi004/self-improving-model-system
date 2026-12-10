@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +28,7 @@ from foundry.control import ControlError, Health
 from foundry.events import EVENTS_FILE, EventLog, read_events, validate
 from foundry.models import ModelChoice, choose_model
 from foundry.provenance import HARNESS_DIR, git_pin, harness_pin, harness_warnings
-from foundry.task import load_task
+from foundry.task import Task, load_task
 
 TOKEN = "s3cret-control-token-4711"
 HEALTHY = Health(ok=True, services={"db": "ok", "backend": "ok", "mcp": "ok"})
@@ -163,9 +163,10 @@ def attempt(
     choice: ModelChoice = REMOTE,
     said: list[str] | None = None,
     place: Placement = HOST,
+    task: Task | None = None,
 ):
     return run_attempt(
-        load_task("todo/001"),
+        task or load_task("todo/001"),
         choice,
         doors,  # type: ignore[arg-type]
         start_runner=runner,
@@ -455,6 +456,34 @@ def test_a_timed_out_runner_is_infra_and_still_verified(tmp_path: Path) -> None:
 def test_a_failed_verify_is_infra(tmp_path: Path) -> None:
     result = attempt(tmp_path, FakeDoors(verify_error="/verify: HTTP 500 boom"), FakeRunner())
     assert result.labelled.reasons == ["verify failed: /verify: HTTP 500 boom"]
+
+
+def test_a_task_changed_during_the_attempt_is_infra(tmp_path: Path) -> None:
+    # the hash taken at the start no longer matches the files: as if verifier.py was edited mid-run
+    task = replace(load_task("todo/001"), hash="sha256:" + "0" * 64)
+    doors = FakeDoors(passed=True)
+    result = attempt(tmp_path / "runs", doors, FakeRunner(), task=task)
+    assert (result.labelled.label, result.exit_code) == ("INFRA", 3)
+    now = load_task("todo/001").hash.removeprefix("sha256:")[:12]
+    reason = (
+        f"task changed during the attempt: 000000000000 at start, {now} after verify "
+        "(its verdict is not kept)"
+    )
+    assert result.labelled.reasons == [reason]
+    assert doors.calls[-1] == "verify", "still judged, for debugging"
+    summary = json.loads((result.dir / "attempt.json").read_text())
+    assert summary["label"] == "INFRA" and summary["taskHash"] == task.hash
+    assert summary["verdict"]["passed"] is True
+    assert validate(result.dir / EVENTS_FILE) == []
+
+
+def test_a_task_gone_during_the_attempt_is_infra(tmp_path: Path) -> None:
+    empty = tmp_path / "gone"
+    empty.mkdir()
+    task = replace(load_task("todo/001"), dir=empty)
+    result = attempt(tmp_path / "runs", FakeDoors(), FakeRunner(), task=task)
+    assert result.labelled.label == "INFRA"
+    assert result.labelled.reasons == [f"task check failed: {empty}: no task.yaml"]
 
 
 def test_the_attempt_id() -> None:

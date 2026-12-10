@@ -5,7 +5,8 @@
     2. runs/<attempt>/spec.json                      (everything the runner needs, no secret)
     3. the runner (the model loop; appends its lines, report last): by default a container on the
        env's agent network (src/foundry/container.py), or `node foundry/runner/run.ts` with --host
-    4. health, verify, label                         (src/foundry/label.py)
+    4. health, verify, the task check, label         (src/foundry/label.py; a task edited during
+                                                      the attempt makes it INFRA)
     5. runs/<attempt>/attempt.json                   (the summary, built from the log), exit 0 / 2 / 3
 
 Every step is a line in runs/<attempt>/events.jsonl (src/foundry/events.py): control writes the
@@ -42,7 +43,7 @@ from foundry.events import EVENTS_FILE, EventLog, read_events, runner_report, su
 from foundry.label import EXIT_CODE, Labelled, label
 from foundry.models import ModelChoice
 from foundry.provenance import HARNESS_DIR, env_hash, git_pin, harness_pin, harness_warnings
-from foundry.task import ROOT, Task
+from foundry.task import ROOT, Task, task_hash
 
 SPEC_VERSION = 3
 RUNNER_ENTRY = "foundry/runner/run.ts"
@@ -373,6 +374,14 @@ def run_attempt(
         # still judged when something went wrong, for debugging; the label says INFRA
         verdict = step("verify", lambda: doors.verify(task.id))
         log.append("control", "verify", {"verdict": verdict} if verdict else {"error": errors[-1]})
+        # the env reads verifier.py afresh at every verify: a task edited since the start judged
+        # this attempt with code its record does not name, so the verdict is not kept (INFRA)
+        now = step("task check", lambda: task_hash(task.dir))
+        if now is not None and now != task.hash:
+            errors.append(
+                f"task changed during the attempt: {_short_hash(task.hash)} at start, "
+                f"{_short_hash(now)} after verify (its verdict is not kept)"
+            )
 
     labelled = label(
         pre_health=pre_health,
@@ -390,6 +399,11 @@ def run_attempt(
     )
     _print_summary(say, attempt_json, folder)
     return AttemptResult(attempt, folder, labelled)
+
+
+def _short_hash(digest: str) -> str:
+    """`sha256:<hex>` as its first 12 hex digits."""
+    return digest.removeprefix("sha256:")[:12]
 
 
 def _header(attempt: str, task: Task, choice: ModelChoice, place: Placement) -> dict[str, Any]:

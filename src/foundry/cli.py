@@ -6,6 +6,8 @@
     uv run foundry stack up <env> -n N [--recreate] | ls [<env>] | down <env>   # copies of an env
     uv run foundry batch run --tasks <ids|patterns> --models <names> -k K [--parallel N] ...
     uv run foundry batch resume <batch|latest>                         # many attempts, in parallel
+    uv run foundry report <batch|latest> [--json | --list ...]         # pass rates per task × model
+    uv run foundry sample <batch|latest> [-n 20] [--seed S]            # attempts to read by hand
 
 `run` starts the runner in a container on the env's agent network (src/foundry/container.py),
 building its image first when the code changed; `--host` runs it with node on this machine instead,
@@ -24,6 +26,10 @@ process, and records them in batches/<batch>/ (src/foundry/batch.py). It names e
 (`--attempt-id`), gives it the runner image it built once (`--image`) and its place in the batch
 (`--batch <batch>:<n>`); those three options are for batches.
 
+`report` and `sample` read a batch's record and its attempts' attempt.json (src/foundry/report.py);
+`sample` writes batches/<batch>/review.md and nothing else. Both exit 0, or 1 when the batch cannot
+be read (or review.md exists already).
+
 `show` reads one attempt from its event log only (src/foundry/trajectory.py, src/foundry/show.py). It
 exits 0 when it printed the attempt and 1 when the attempt cannot be found or its log cannot be read.
 """
@@ -33,13 +39,14 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
+import shutil
 import signal
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from foundry import batch, container, show, stacks, trajectory
+from foundry import batch, container, report, show, stacks, trajectory
 from foundry.attempt import (
     DEFAULT_TIMEOUT_S,
     HOST,
@@ -172,22 +179,68 @@ def _build(_args: argparse.Namespace) -> int:
     return container.build_command()
 
 
-def _show(args: argparse.Namespace) -> int:
-    try:
-        traj = trajectory.load(args.attempt)
-    except trajectory.ShowError as err:
-        print(f"foundry show: {err}", file=sys.stderr)
-        return 1
-    color = args.color == "always" or (
-        args.color == "auto" and sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+def _use_color(choice: str) -> bool:
+    return choice == "always" or (
+        choice == "auto" and sys.stdout.isatty() and not os.environ.get("NO_COLOR")
     )
-    text = show.render(traj, raw=args.raw, thinking=args.thinking, setup=args.setup, color=color)
+
+
+def _write(text: str) -> None:
     try:
         sys.stdout.write(text)
         sys.stdout.flush()
     except BrokenPipeError:
         # a pager or `head` closed the pipe early: not an error
         sys.stdout = open(os.devnull, "w")  # noqa: SIM115
+
+
+def _show(args: argparse.Namespace) -> int:
+    try:
+        traj = trajectory.load(args.attempt)
+    except trajectory.ShowError as err:
+        print(f"foundry show: {err}", file=sys.stderr)
+        return 1
+    color = _use_color(args.color)
+    _write(show.render(traj, raw=args.raw, thinking=args.thinking, setup=args.setup, color=color))
+    return 0
+
+
+def _report(args: argparse.Namespace) -> int:
+    if not args.list and (args.label or args.task or args.model):
+        print("foundry report: --label, --task and --model go with --list", file=sys.stderr)
+        return 1
+    try:
+        record, done = report.load(args.batch)
+    except report.ReportError as err:
+        print(f"foundry report: {err}", file=sys.stderr)
+        return 1
+    color = _use_color(args.color)
+    if args.list:
+        chosen = report.select(done, label=args.label, task=args.task, model=args.model)
+        _write(report.render_list(chosen, color=color))
+    elif args.json:
+        _write(report.report_json(report.build(record, done)))
+    else:
+        width = shutil.get_terminal_size((100, 24)).columns
+        _write(report.render(report.build(record, done), color=color, width=width))
+    return 0
+
+
+def _sample(args: argparse.Namespace) -> int:
+    try:
+        path, sample = report.write_sample(
+            args.batch, args.n, fail=args.fail, seed=args.seed, force=args.force
+        )
+    except report.ReportError as err:
+        print(f"foundry sample: {err}", file=sys.stderr)
+        return 1
+    labels = [a.label for a in sample.picks]
+    print(
+        f"{len(labels)} attempts ({labels.count('PASS')} PASS, {labels.count('FAIL')} FAIL), "
+        f"seed {sample.seed}: {path}"
+    )
+    for note in sample.notes:
+        print(f"! {note}")
     return 0
 
 
@@ -366,6 +419,60 @@ def build_parser() -> argparse.ArgumentParser:
         help="auto: colour in a terminal unless NO_COLOR is set (default)",
     )
     reader.set_defaults(handler=_show)
+
+    reporter = commands.add_parser(
+        "report",
+        help="pass rates per task × model of a batch, or its attempts with --list",
+        description=(
+            "Pass rates per task × model, from batches/<batch>/batch.json and the attempt.json of "
+            "each attempt it names. The rate is PASS out of PASS + FAIL; INFRA (and lost) attempts "
+            "never count in it. Under each row, the verifier's FAIL reasons and the INFRA reasons, "
+            "with counts. A task edited during the batch gets one row per version."
+        ),
+    )
+    reporter.add_argument("batch", help="a batch id under batches/, or 'latest'")
+    shown = reporter.add_mutually_exclusive_group()
+    shown.add_argument("--json", action="store_true", help="the report as JSON")
+    shown.add_argument(
+        "--list", action="store_true", help="list the attempts instead, to open with foundry show"
+    )
+    reporter.add_argument(
+        "--label",
+        type=str.upper,
+        choices=batch.LABELS,
+        help="with --list: only attempts with this label (INFRA includes lost ones)",
+    )
+    reporter.add_argument("--task", help="with --list: only tasks matching this, e.g. 'todo/*'")
+    reporter.add_argument("--model", help="with --list: only this model")
+    reporter.add_argument(
+        "--color",
+        choices=("auto", "always", "never"),
+        default="auto",
+        help="auto: colour in a terminal unless NO_COLOR is set (default)",
+    )
+    reporter.set_defaults(handler=_report)
+
+    sampler = commands.add_parser(
+        "sample",
+        help="pick attempts of a batch to read by hand, into batches/<batch>/review.md",
+        description=(
+            "Pick attempts for hand review: FAILs up to --fail, every task at least once, the rest "
+            "PASSes, spread over tasks and models; never INFRA. The same seed picks the same "
+            "attempts. Writes batches/<batch>/review.md, and never over one that exists."
+        ),
+    )
+    sampler.add_argument("batch", help="a batch id under batches/, or 'latest'")
+    sampler.add_argument(
+        "-n", type=int, default=report.DEFAULT_SAMPLE, help="how many attempts (default 20)"
+    )
+    sampler.add_argument(
+        "--fail", type=int, metavar="N", help="how many of them FAIL (default 30 %% of n)"
+    )
+    sampler.add_argument("--seed", type=int, help="the random seed (default: a new one, printed)")
+    sampler.add_argument(
+        "--force", action="store_true", help="write review.md even if one exists (it is replaced)"
+    )
+    sampler.set_defaults(handler=_sample)
 
     return parser
 

@@ -3,6 +3,8 @@
     uv run foundry batch run --tasks <ids|patterns> --models <names> -k K [--parallel N]
                              [--timeout S] [--dry-run] [--yes]
     uv run foundry batch resume <batch|latest> [--yes]
+    uv run foundry report <batch|latest>      # pass rates (src/foundry/report.py), also printed at the end
+    uv run foundry sample <batch|latest>      # attempts to read by hand, in batches/<batch>/review.md
 
 The plan is every (task, model) pair K times, rep by rep: all pairs once, then all of them again, so
 a batch stopped early still covers every pair. `--tasks` takes task ids and shell-style patterns
@@ -55,7 +57,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, Protocol, Self
 
-from foundry import container, stacks
+from foundry import container, report, stacks
 from foundry.attempt import DEFAULT_TIMEOUT_S, RunnerError, attempt_id, check_node
 from foundry.models import ModelChoiceError, choose_model
 from foundry.provenance import HARNESS_DIR, env_hash, git_pin, harness_pin, harness_warnings
@@ -891,9 +893,16 @@ def _drive(record: Record, home: Path, say: Callable[[str], None]) -> int:
     adopt_left_running(scheduler, say)
     say("")
     code = scheduler.drive()
-    for line in totals(record):
-        say(line)
+    end_report(record, home, say)
     return code
+
+
+def end_report(record: Record, home: Path, say: Callable[[str], None]) -> None:
+    """What a batch prints when it ends: the report (src/foundry/report.py), stopped or not."""
+    say("")
+    built = report.build(record, report.attempts(record, home / RUNS))
+    for line in report.render(built).splitlines():
+        say(line)
 
 
 def adopt_left_running(scheduler: Scheduler, say: Callable[[str], None]) -> None:
@@ -907,29 +916,3 @@ def adopt_left_running(scheduler: Scheduler, say: Callable[[str], None]) -> None
             scheduler.adopt(e, Orphan(e["pid"]))
         else:
             scheduler.adopt(e, Orphan(None))
-
-
-def totals(record: Record) -> list[str]:
-    entries = record.entries
-    done = [e for e in entries if e["state"] == "done"]
-    counts = {label: sum(1 for e in done if e["label"] == label) for label in LABELS}
-    lost = sum(1 for e in done if e["label"] is None)
-    left = len(entries) - len(done)
-    parts = [f"{counts[label]} {label}" for label in LABELS]
-    if lost:
-        parts.append(f"{lost} lost")
-    lines = [
-        "",
-        f"batch {record.id}: {', '.join(parts)}"
-        + (
-            f"; {sum(1 for e in entries if e['retried'])} retried"
-            if any(e["retried"] for e in entries)
-            else ""
-        ),
-    ]
-    if record.data.get("stopped"):
-        lines.append(f"  stopped: {record.data['stopped']}")
-    if left:
-        lines.append(f"  {left} left: uv run foundry batch resume {record.id}")
-    lines.append(f"  record: {record.path}")
-    return lines

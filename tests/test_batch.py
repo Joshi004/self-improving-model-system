@@ -440,6 +440,9 @@ def test_a_killed_batch_leaves_a_whole_record_and_resume_finishes_it(tmp_path: P
     ]
     # the adopted ones were waited for, not run again: one attempt folder per entry
     assert len(list((tmp_path / "runs").iterdir())) == 4
+    # it ends with the report (src/foundry/report.py)
+    assert "PASS FAIL INFRA" in out and "4/4" in out, out
+    assert "total: 4 attempts: 4 PASS, 0 FAIL, 0 INFRA" in out, out
 
 
 def test_resume_judges_a_left_entry_by_its_files(tmp_path: Path) -> None:
