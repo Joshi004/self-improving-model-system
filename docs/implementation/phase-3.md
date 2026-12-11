@@ -1,9 +1,9 @@
 # Phase 3 implementation: stacks, batches and the first task set
 
 **Status:** in progress. 3.0–3.3 closed (2026-12-10). 3.4 rebuilt into 3.4a–3.4e around worlds and a gate
-(2026-12-10, research and design in `notes/notes05.md` §2). D1–D6, D9, D10 and D16–D18 decided, D15 in part; the
-rest are open, each with a recommendation. 3.4a and 3.4b closed (2026-12-10), 3.4c and 3.4d closed (2026-12-11); 3.4e
-next.
+(2026-12-10, research and design in `notes/notes05.md` §2). D1–D10 and D16–D18 decided, D15 in part; the rest are
+open, each with a recommendation. 3.4a and 3.4b closed (2026-12-10), 3.4c and 3.4d closed (2026-12-11); 3.4e in
+progress (2026-12-11).
 
 **What this is:** the zoomed-in plan for Phase 3 of `docs/03-trajectory-framework-plan.md`, split into sub-phases
 (3.0 to 3.9) that are built and closed one after another.
@@ -97,7 +97,7 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | 3.4b | Worlds, the mechanics: reset and runs take a world; the stamp shows its day and time | M | — | ✅ |
 | 3.4c | Worlds, the generator: 50 worlds from reviewed word lists | M | review the word lists and a few worlds | ✅ |
 | 3.4d | The gate: reference and wrong solutions, `foundry gate`, batches spread over worlds | M | — (D16 decided) | ✅ |
-| 3.4e | To-do tasks: about 9 new ones, gated over the worlds, each with a quick batch | L | D7; sign off each verifier | ⬜ |
+| 3.4e | To-do tasks: about 9 new ones, gated over the worlds, each with a quick batch | L | sign off each verifier (D7 decided) | 🔄 |
 | 3.5 | Second app, built from the template, with its worlds | L | D11, its task list; look at the app; review its word lists and worlds | ⬜ |
 | 3.6 | Second-app tasks: about 8 | L | sign off each verifier | ⬜ |
 | 3.7 | The 200-attempt batch, after a pilot | M | D12, D13; the go-ahead | ⬜ |
@@ -131,7 +131,7 @@ Size is relative: S small, M medium, L large. The L ones are large mostly becaus
 | D4 | How many attempts run at once by default | 3.2 | 4, then set from the 3.7 pilot | 4, counted over all envs together (`--parallel` is the total); the pilot sets it (2026-12-10) |
 | D5 | What a batch does with an INFRA attempt | 3.2 | Retry once; keep both | Retry once; keep both (2026-12-10) |
 | D6 | Start states: one shared seed per app, or many | 3.4b | Many generated worlds (notes05 §2) | Many worlds per env, made ahead of time by the env's generator (w000 = today's seed); each task lists the worlds it fits (`worlds.json`); traps are labels, not filters (2026-12-10) |
-| D7 | How verifiers match text the model writes (a new task's title, an edited note) | 3.4e | Exact after normalising case, spaces and a trailing full stop | — |
+| D7 | How verifiers match text the model writes (a new task's title, an edited note) | 3.4e | Exact after normalising case, spaces and a trailing full stop | As recommended: `Text(...)` in `sims.verify`, opted into field by field; unmarked fields stay exact (owner, 2026-12-11) |
 | D8 | Tasks whose right answer is to change nothing (an impossible request) | 3.4e | Leave them out of Phase 3 | The gate allows them: an untouched world that PASSes is a warning, and the world is used, marked `alreadyDone`; the same for w000's start case. Writing such tasks is for later (owner, 2026-12-11) |
 | D9 | The to-do app's MCP tools | 3.4a | Enrich the app first, then freeze its tools | Enrich first (reopen, tags, subtasks, reminders with a time), then freeze; in Phase 3 a missing tool can still be added with your OK, and the list is frozen again; a later task pipeline never adds tools (2026-12-10) |
 | D10 | The to-do task list | 3.4a | Claude redrafts Appendix A for the grown app and the worlds | Appendix A as redrafted: todo/002–011, the long one (011) last and allowed to move (2026-12-10) |
@@ -1034,7 +1034,7 @@ worlds it fits.
 
 ---
 
-## 3.4e To-do tasks ⬜
+## 3.4e To-do tasks 🔄
 
 **Goal:** about 9 new to-do tasks (todo/002 onwards), each passing D16 over the worlds, with a quick batch and your
 sign-off.
@@ -1059,7 +1059,18 @@ sign-off.
     before it reaches you.
 - **Delivered in groups** of 3–4 tasks, so your sign-offs can start before all tasks are written.
 
-**Decide first:** D7 (D8 decided 2026-12-11).
+**Decide first:** D7 and D8 (both decided 2026-12-11).
+
+**Decided (owner, 2026-12-11):**
+- **D7:** text the model writes is compared exactly after normalising case, runs of spaces, surrounding spaces and
+  one trailing full stop. A verifier opts in field by field with `Text(...)`; unmarked fields stay exact.
+- **Reminders when a due date moves** (todo/003, todo/008): either is right. The reminder may stay as it was, or
+  move by the same amount as the due date (`AnyOf(...)` in `sims.verify`). Cleared or moved anywhere else FAILs.
+- **Tools:** every new to-do task offers all 14 tools, as a deployment would. todo/001 keeps its 5, unchanged.
+- **Slots:** `{+Nd}`, `{tomorrow}` and `{next <weekday>}` (the first such weekday strictly after today). A filled
+  date reads "Friday 11 December", with the year when it isn't the world's year.
+- **Delivery groups:** 002, 005, 008 (slots, text, items found by name); 003, 004, 006 (rules over many tasks);
+  007, 009, 010 (notes, subtasks, reminders); 011 last.
 
 **Check:**
 - `foundry gate --stale` finds nothing to do, and `uv run pytest tests/test_task_gates.py` passes for every task,
@@ -1300,6 +1311,9 @@ slot (3.4e), shown as it renders on w000 (today is Thursday 2026-12-03, 10:00).
 Dropped from the first draft because they repeat other tasks' skills: the date window, removing due dates by list
 and priority, and three creates at once.
 
+Since 3.4e (owner, 2026-12-11): "Tools it needs" is what a task uses, not what it offers; every task from 002 offers
+all 14 tools. Where 003 or 008 moves a due date, a reminder may stay or move with it.
+
 **What w000 gains** for these tasks' hand gates. todo/001's answer stays tasks 5 and 6: no existing task's list,
 due date or done flag changes.
 - `sims_world`: `('w000', '2026-12-03 10:00')`.
@@ -1340,3 +1354,4 @@ due date or done flag changes.
 | 2026-12-11 | 3.4c closed, after the owner reviewed the word lists and three worlds. 3.4d started. Owner: a rule 3 flag blocks the task until resolved; an untouched world that PASSes stops the gate (never left out quietly) |
 | 2026-12-11 | 3.4d closed. Changed from the plan: no hand-gates-off switch (rules 1 and 2 are reported apart); `gates.json` in `worlds.json`'s inputs; `GATE_VERSION`; rule 2 also stops when U FAILs with a setup error but the reference PASSes, and when a wrong solution FAILs with a setup error; the gate waits for the health door after claiming a stack. Added: `stacks.claim()`, `foundry batch run --world-seed`, a world column in the report |
 | 2026-12-11 | D8 decided (owner): an untouched world that PASSes is a gate warning, not a stop. The world is used and marked `alreadyDone` (in `worlds.json` and on batch entries); w000's start case warns too. `GATE_VERSION` 2; todo/001 gated again |
+| 2026-12-11 | 3.4e started. D7 decided (normalise, then exact, opt-in per field). Owner: a reminder may stay or move with a moved due date (003, 008); new tasks offer all 14 tools; delivered in groups (002, 005, 008 · 003, 004, 006 · 007, 009, 010 · 011) |

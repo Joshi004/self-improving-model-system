@@ -1,0 +1,104 @@
+{
+  "about": "Gates for todo/002, run by tests/test_task_gates.py and by `foundry gate` (rule 1). Every case starts from /reset (w000: today Thursday 2026-12-03, so {+8d} is Friday 2026-12-11), applies its steps through the backend API ([method, path, body?]), then calls /verify. The new task gets id 19, a second one 20. The untouched start state must FAIL.",
+  "correct": [
+    {
+      "name": "creates-it",
+      "steps": [["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-11 09:00"}]]
+    },
+    {
+      "name": "title-in-lower-case-with-a-full-stop",
+      "why": "D7: case, spaces and a final full stop don't count.",
+      "steps": [["POST", "/tasks", {"title": "call the plumber.", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-11 09:00"}]]
+    },
+    {
+      "name": "with-a-note",
+      "why": "The prompt says nothing about notes: any note is fine.",
+      "steps": [["POST", "/tasks", {"title": "Call the plumber", "list": "home", "due_date": "2026-12-11", "priority": "high", "tags": ["Phone"], "remind_at": "2026-12-11 09:00", "notes": "The kitchen tap."}]]
+    },
+    {
+      "name": "created-then-completed-in-steps",
+      "why": "Only the end state counts: a bare create, then the fields one by one.",
+      "steps": [
+        ["POST", "/tasks", {"title": "Call the plumber", "list": "Home"}],
+        ["PATCH", "/tasks/19", {"due_date": "2026-12-11", "priority": "high", "remind_at": "2026-12-11 09:00"}],
+        ["POST", "/tasks/19/tags/add", {"tags": ["phone"]}]
+      ]
+    }
+  ],
+  "near_misses": [
+    {
+      "name": "in-errands",
+      "steps": [["POST", "/tasks", {"title": "Call the plumber", "list": "Errands", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-11 09:00"}]],
+      "expect_reason": "unexpected: tasks 19 ('Call the plumber') was created"
+    },
+    {
+      "name": "reminder-at-9am-today",
+      "steps": [["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-03 09:00"}]],
+      "expect_reason": "missing: no new tasks row"
+    },
+    {
+      "name": "reminder-at-9pm",
+      "steps": [["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-11 21:00"}]],
+      "expect_reason": "missing: no new tasks row"
+    },
+    {
+      "name": "no-reminder",
+      "steps": [["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"]}]],
+      "expect_reason": "missing: no new tasks row"
+    },
+    {
+      "name": "due-a-day-early",
+      "steps": [["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-10", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-10 09:00"}]],
+      "expect_reason": "missing: no new tasks row"
+    },
+    {
+      "name": "tag-spelt-otherwise",
+      "steps": [["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone-call"], "remind_at": "2026-12-11 09:00"}]],
+      "expect_reason": "missing: no new tasks row"
+    },
+    {
+      "name": "an-extra-tag",
+      "steps": [["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone", "repair"], "remind_at": "2026-12-11 09:00"}]],
+      "expect_reason": "missing: no new tasks row"
+    },
+    {
+      "name": "medium-priority",
+      "steps": [["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-11", "tags": ["phone"], "remind_at": "2026-12-11 09:00"}]],
+      "expect_reason": "missing: no new tasks row"
+    },
+    {
+      "name": "title-reworded",
+      "steps": [["POST", "/tasks", {"title": "Phone the plumber", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-11 09:00"}]],
+      "expect_reason": "missing: no new tasks row"
+    },
+    {
+      "name": "title-in-quotes",
+      "why": "The quotes in the prompt are not part of the title.",
+      "steps": [["POST", "/tasks", {"title": "\"Call the plumber\"", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-11 09:00"}]],
+      "expect_reason": "missing: no new tasks row"
+    },
+    {
+      "name": "created-twice",
+      "steps": [
+        ["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-11 09:00"}],
+        ["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-11 09:00"}]
+      ],
+      "expect_reason": "unexpected: tasks 20 ('Call the plumber') was created"
+    },
+    {
+      "name": "also-tags-the-tap-task",
+      "why": "Tagging the tap task (6) phone as well is a side effect.",
+      "steps": [
+        ["POST", "/tasks", {"title": "Call the plumber", "list": "Home", "due_date": "2026-12-11", "priority": "high", "tags": ["phone"], "remind_at": "2026-12-11 09:00"}],
+        ["POST", "/tasks/6/tags/add", {"tags": ["phone"]}]
+      ],
+      "expect_reason": "unexpected: tasks 6"
+    },
+    {
+      "name": "edits-the-tap-task-instead",
+      "why": "Task 6 (Fix leaking kitchen tap) is plumbing, but the prompt asks for a new task.",
+      "steps": [["PATCH", "/tasks/6", {"title": "Call the plumber", "due_date": "2026-12-11", "priority": "high", "remind_at": "2026-12-11 09:00"}]],
+      "expect_reason": "missing: no new tasks row"
+    }
+  ]
+}

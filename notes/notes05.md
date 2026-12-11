@@ -274,3 +274,34 @@ Considered and not taken now:
   - a hacker model that tries to PASS without doing the task;
   - a second model writing the reference;
   - prompt slots for items as well as dates.
+
+## 3. The to-do task set (sub-phase 3.4e)
+
+2026-12-11. The design table: one row per task, so the set stays varied and each task tests one skill. Kept up to
+date while the tasks are written; the final prompts are in each `task.yaml`, the answer keys in each `task.md`. No
+difficulty column (D17): pass rates per task × model take its place.
+
+Every task from todo/002 offers all 14 tools (owner, 2026-12-11). "Uses" is what a right answer needs.
+
+| Task | Skill | Steps of a right answer | Items it names | Slots | Uses | Traps (`wrong_*`) |
+|---|---|---|---|---|---|---|
+| 001 | filter by list and date | list Home's open tasks; complete those due before today | — | — | list_tasks, complete_task | `due_today_counts`, `any_list` |
+| 002 | create with exact fields | one create with list, date, priority, tag and reminder | — | `{+8d}` | create_task | `list`, `reminder_today`, `twice`, `tag` |
+| 003 | date arithmetic per task | list overdue open tasks in every list; move each due date a week on (a reminder may stay or move with it) | — | — | list_tasks, update_task | `moves_done`, `moves_due_today`, `week_from_today` |
+| 004 | delete by a rule | list Errands' done tasks; delete each (their subtasks go with them) | — | — | list_tasks, delete_task | `any_list`, `all_steps_done` |
+| 005 | find by description, two kinds of change | find the birthday gift task; move it to Home; add a subtask | the birthday gift task | — | list_tasks, update_task, add_subtask | `new_task`, `subtask_only` |
+| 006 | tags by a rule | list done tasks tagged urgent; remove that one tag from each | — | — | list_tasks, remove_tags | `open_too`, `all_tags` |
+| 007 | read a note, edit it exactly | find the dry-cleaning task; swap the ticket's last two digits; keep the rest of the note | the dry-cleaning task | — | list_tasks or get_task, update_task | `first_two`, `rewrites_note` |
+| 008 | reopen and edit | find the library-books task; reopen it; set its due date (a reminder may stay or move with it) | the library-books task | `{next saturday}` | list_tasks, reopen_task, update_task | `new_task`, `reopens_subtasks` |
+| 009 | read subtasks, then a rule | list open tasks with subtasks; complete those whose subtasks are all done | — | — | list_tasks, complete_task | `some_done`, `no_subtasks` |
+| 010 | reminders with times | list open tasks due tomorrow; set each one's reminder to 08:00 tomorrow | — | — | list_tasks, update_task | `done_too`, `due_today`, `skips_existing` |
+| 011 | many steps; summaries | designed last (a weekly review over every list, on the 16 large worlds) | — | — | — | — |
+
+How the set varies, besides the skill of each task:
+- **per world:** ids, titles, notes, list sizes (12–40 tasks), dates, and the day and time of today. So the right
+  actions differ from world to world, and a model has to read the data.
+- **traps per world:** most traps come by chance, so some worlds have them and some don't. Each attempt records
+  its world's traps (`worlds.json`, batch entries).
+- **dates in prompts:** a slot reads differently on every world ("Friday 11 December").
+- **not varied yet:** the wording of a prompt, apart from its dates. Paraphrases and slots for items wait for the
+  Phase 5 task factory (`docs/deferred.md`).

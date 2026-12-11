@@ -2,6 +2,7 @@
 
     0. the stack, locked by the caller               (src/foundry/stacks.py: one attempt per stack)
     1. health, reset to the world, its clock         (control door and API; the token stays here)
+       and the prompt's date slots filled from it    (src/sims/verify/dates.py)
     2. runs/<attempt>/spec.json                      (everything the runner needs, no secret)
     3. the runner (the model loop; appends its lines, report last): by default a container on the
        env's agent network (src/foundry/container.py), or `node foundry/runner/run.ts` with --host
@@ -32,7 +33,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
@@ -44,6 +45,7 @@ from foundry.label import EXIT_CODE, Labelled, label
 from foundry.models import ModelChoice
 from foundry.provenance import HARNESS_DIR, env_hash, git_pin, harness_pin, harness_warnings
 from foundry.task import ROOT, Task, task_hash
+from sims.verify.dates import fill
 
 SPEC_VERSION = 4
 RUNNER_ENTRY = "foundry/runner/run.ts"
@@ -163,23 +165,36 @@ def check_world(world: str, env: str, root: Path = ROOT) -> str:
     return world
 
 
+def fill_prompt(prompt: str, today: str) -> str:
+    """The prompt as the model reads it: each date slot ({+8d}) filled from the world's today.
+
+    The log's first line keeps the prompt as written; this one goes to the runner and the `today`
+    line. Verifiers and solutions resolve the same slots with the same code (src/sims/verify/dates.py).
+    """
+    return fill(prompt, date.fromisoformat(today))
+
+
 def build_spec(
     *,
     attempt: str,
     task: Task,
     choice: ModelChoice,
+    prompt: str,
     today: str,
     time: str,
     mcp_url: str,
     next_seq: int,
     model_url: str | None = None,
 ) -> dict[str, Any]:
-    """The runner's input (foundry/runner/spec.ts). No secret goes in here."""
+    """The runner's input (foundry/runner/spec.ts). No secret goes in here.
+
+    `prompt`: the task's prompt with its date slots filled from the world's today (`fill_prompt`).
+    """
     return {
         "v": SPEC_VERSION,
         "attemptId": attempt,
         "task": {"id": task.id, "env": task.env, "hash": task.hash},
-        "prompt": task.prompt,
+        "prompt": prompt,
         # the world's date and local time of day: the runner stamps the model's turn with them
         "today": today,
         "time": time,
@@ -305,7 +320,7 @@ def run_attempt(
     on = f"\nstack: {stack['name']}" if stack else ""
     on += f"\nbatch: {batch['id']} #{batch['n']}" if batch else ""
     on += f"\nworld: {world}"
-    say(f"\n=== {task.id} ({_shown(choice)}) ===\nid: {attempt}{on}\nuser: {task.prompt}\n")
+    say(f"\n=== {task.id} ({_shown(choice)}) ===\nid: {attempt}{on}")
     header = _header(attempt, task, choice, place)
     if stack is not None:
         header["stack"] = stack
@@ -321,6 +336,7 @@ def run_attempt(
     verdict: dict[str, Any] | None = None
     clock: WorldClock | None = None
     report: dict[str, Any] | None = None
+    prompt: str | None = None  # as the model reads it: date slots filled from the world's today
 
     pre_health = doors.health()
     log.append("control", "health", {"when": "before", **pre_health.as_json()})
@@ -341,10 +357,18 @@ def run_attempt(
                 if clock.world != world:
                     errors.append(f"world: reset to {world}, but the app reports {clock.world}")
                     clock = None  # the wrong world: no runner
+            if clock:
+                prompt = step("prompt", lambda: fill_prompt(task.prompt, clock.today))
+                if prompt is None:
+                    clock = None
+                else:
+                    read["prompt"] = prompt
             if not clock:
                 read["error"] = errors[-1]
             log.append("control", "today", read)
-    if clock:
+    # after the reset: the prompt as the model reads it, or as written when it never gets that far
+    say(f"user: {prompt or task.prompt}\n")
+    if clock and prompt:
         spec_file = folder / "spec.json"
         # the runner's first line comes right after runner-start
         next_seq = log.next_seq + 1
@@ -354,6 +378,7 @@ def run_attempt(
             attempt=attempt,
             task=task,
             choice=choice,
+            prompt=prompt,
             today=clock.today,
             time=clock.time,
             # the runner reaches mcp by its service name on the agent network, or by the host port

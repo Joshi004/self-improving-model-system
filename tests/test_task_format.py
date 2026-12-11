@@ -76,6 +76,13 @@ def test_tags_may_be_empty(tmp_path: Path) -> None:
     assert load_task("demo/001", root=tmp_path).tags == ()
 
 
+def test_a_prompt_with_date_slots_loads_as_written(tmp_path: Path) -> None:
+    make_task(tmp_path, changed(prompt="Due {+8d}, or {next saturday} at the latest."))
+    assert load_task("demo/001", root=tmp_path).prompt == (
+        "Due {+8d}, or {next saturday} at the latest."
+    )
+
+
 # --- refusals --------------------------------------------------------------------------------
 
 REFUSED = [
@@ -84,6 +91,8 @@ REFUSED = [
     ("missing-run", without("run"), "run: missing"),
     ("empty-prompt", changed(prompt="  "), "prompt: must be a non-empty string"),
     ("prompt-not-text", changed(prompt=42), "prompt: must be a non-empty string"),
+    ("unknown-slot", changed(prompt="Due {next week}."), "prompt: unknown date slot '{next week}'"),
+    ("stray-brace", changed(prompt="Due {+8d."), "prompt: a brace outside a date slot"),
     ("id-not-folder", changed(id="demo/002"), "id: is 'demo/002' but the folder says 'demo/001'"),
     ("env-not-folder", changed(env="other", tools=["other__list"]), "env: is 'other'"),
     ("unknown-door", changed(doors=["mcp", "exec"]), "doors: 'exec' is not a known door"),

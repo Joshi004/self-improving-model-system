@@ -591,7 +591,7 @@ def test_a_dry_run_shows_the_plan_and_records_nothing(capsys: pytest.CaptureFixt
             "batch",
             "run",
             "--tasks",
-            "todo/*",
+            "todo/001",  # one shipped task, however many others there are (patterns: match_tasks)
             "--models",
             "glm-5.3,glm-5.3-flash",
             "-k",

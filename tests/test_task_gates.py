@@ -3,6 +3,7 @@
 A task is accepted only if:
   - its folder is complete: a valid task.yaml (src/foundry/task.py), verifier.py, gates.json,
     solution.py and worlds.json,
+  - every date slot in its prompt ({+8d}) is resolved in its verifier and its solutions,
   - its worlds.json is fresh (computed from the files as they are) and meets D16: no flags, at least
     10 usable worlds, every world of the env listed, every world left out for setup errors only,
     `alreadyDone` only on used worlds (`foundry gate` writes it; this check needs no stack),
@@ -29,6 +30,7 @@ from foundry.control import ControlError, EnvDoors, describe_health, world_names
 from foundry.gates import HandCase, hand_cases, run_case
 from foundry.stacks import StackBusy, StackLock
 from foundry.task import load_task, task_dirs
+from sims.verify.dates import slots
 
 ROOT = Path(__file__).resolve().parents[1]
 GATE_FILES = sorted(ROOT.glob("tasks/*/*/gates.json"))
@@ -72,6 +74,21 @@ def test_every_task_is_complete(task_dir: Path) -> None:
     load_task(f"{task_dir.parent.name}/{task_dir.name}", root=ROOT)
     for name in ("verifier.py", "gates.json", "solution.py", "worlds.json"):
         assert (task_dir / name).is_file(), f"{task_dir} has no {name}"
+
+
+@pytest.mark.parametrize("task_dir", task_dirs(ROOT), ids=lambda d: f"{d.parent.name}/{d.name}")
+def test_every_date_slot_of_the_prompt_is_resolved_by_the_verifier_and_solution(
+    task_dir: Path,
+) -> None:
+    """A prompt's {+8d} must be the verifier's and the solution's {+8d}: the gate never reads the
+    prompt, so a prompt edited alone would pass the gate and fail every model. No stack."""
+    task = load_task(f"{task_dir.parent.name}/{task_dir.name}", root=ROOT)
+    for name in ("verifier.py", "solution.py"):
+        code = (task_dir / name).read_text(encoding="utf-8")
+        for slot in slots(task.prompt):
+            assert f'"{slot}"' in code, (
+                f"{task.id}: the prompt has {slot}, {name} doesn't resolve it"
+            )
 
 
 @pytest.mark.parametrize("task_dir", task_dirs(ROOT), ids=lambda d: f"{d.parent.name}/{d.name}")

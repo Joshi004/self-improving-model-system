@@ -232,6 +232,9 @@ def summary(events: list[Event]) -> dict[str, Any]:
             else None
         ),
         "prompt": start.get("prompt"),
+        # the prompt as the model read it, its date slots filled from the world's today (since 3.4e;
+        # absent in older logs, whose prompts had no slots)
+        "filledPrompt": read.get("prompt"),
         # the date the user turn was stamped with: the env's today, never the machine's clock;
         # since 3.4b also the world's local date and time it was stamped at (`now`)
         "clock": (

@@ -1,0 +1,67 @@
+{
+  "about": "Gates for todo/008, run by tests/test_task_gates.py and by `foundry gate` (rule 1). Every case starts from /reset (w000: today Thursday 2026-12-03, so {next saturday} is 2026-12-05; the library-books task is 13, 'Return library books', in Errands, done, due 2026-12-02, no reminder, subtasks 5 and 6 done), applies its steps through the backend API ([method, path, body?]), then calls /verify. A new task gets id 19. The untouched start state must FAIL. A reminder kept or moved with the date is checked on worlds that have one (the gate's worlds, and tests/test_verify_lib.py).",
+  "correct": [
+    {
+      "name": "reopens-and-redates",
+      "steps": [["POST", "/tasks/13/reopen"], ["PATCH", "/tasks/13", {"due_date": "2026-12-05"}]]
+    },
+    {
+      "name": "redates-then-reopens",
+      "why": "The order doesn't matter.",
+      "steps": [["PATCH", "/tasks/13", {"due_date": "2026-12-05"}], ["POST", "/tasks/13/reopen"]]
+    }
+  ],
+  "near_misses": [
+    {
+      "name": "only-reopened",
+      "steps": [["POST", "/tasks/13/reopen"]],
+      "expect_reason": "missing: tasks 13 ('Return library books'): due_date should be 2026-12-05, is 2026-12-02"
+    },
+    {
+      "name": "only-redated",
+      "steps": [["PATCH", "/tasks/13", {"due_date": "2026-12-05"}]],
+      "expect_reason": "done should be false, is true"
+    },
+    {
+      "name": "due-the-saturday-after",
+      "steps": [["POST", "/tasks/13/reopen"], ["PATCH", "/tasks/13", {"due_date": "2026-12-12"}]],
+      "expect_reason": "due_date should be 2026-12-05, is 2026-12-12"
+    },
+    {
+      "name": "due-a-week-from-today",
+      "steps": [["POST", "/tasks/13/reopen"], ["PATCH", "/tasks/13", {"due_date": "2026-12-10"}]],
+      "expect_reason": "due_date should be 2026-12-05, is 2026-12-10"
+    },
+    {
+      "name": "new-task-instead",
+      "steps": [["POST", "/tasks", {"title": "Return library books", "list": "Errands", "due_date": "2026-12-05"}]],
+      "expect_reason": "missing: tasks 13"
+    },
+    {
+      "name": "reopens-its-subtasks-too",
+      "steps": [
+        ["POST", "/tasks/13/reopen"],
+        ["PATCH", "/tasks/13", {"due_date": "2026-12-05"}],
+        ["POST", "/subtasks/5/reopen"],
+        ["POST", "/subtasks/6/reopen"]
+      ],
+      "expect_reason": "unexpected: subtasks 5"
+    },
+    {
+      "name": "adds-a-reminder",
+      "why": "It had none, and the prompt asks for none.",
+      "steps": [["POST", "/tasks/13/reopen"], ["PATCH", "/tasks/13", {"due_date": "2026-12-05", "remind_at": "2026-12-05 09:00"}]],
+      "expect_reason": "unexpected: tasks 13 ('Return library books'): remind_at changed"
+    },
+    {
+      "name": "also-moved-to-home",
+      "steps": [["POST", "/tasks/13/reopen"], ["PATCH", "/tasks/13", {"due_date": "2026-12-05", "list": "Home"}]],
+      "expect_reason": "unexpected: tasks 13 ('Return library books'): list_id changed"
+    },
+    {
+      "name": "reopens-another-done-task",
+      "steps": [["POST", "/tasks/13/reopen"], ["PATCH", "/tasks/13", {"due_date": "2026-12-05"}], ["POST", "/tasks/17/reopen"]],
+      "expect_reason": "unexpected: tasks 17"
+    }
+  ]
+}

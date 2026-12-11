@@ -12,6 +12,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from .expect import Matcher
+
 Rows = Mapping[Any, Mapping[str, Any]]  # primary key -> row
 Tables = Mapping[str, Rows]  # table name -> rows
 
@@ -94,6 +96,8 @@ def label(row: Mapping[str, Any] | None) -> str:
 
 def show(value: Any) -> str:
     """A value as a person reads it in a reason."""
+    if isinstance(value, Matcher):
+        return value.shown(show)
     if value is None:
         return "null"
     if isinstance(value, bool):

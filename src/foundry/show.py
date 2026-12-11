@@ -217,7 +217,7 @@ class _Out:
             self.block(t.prompt_seen)
         else:
             self.heading("Prompt (never sent: the model was not called)")
-            self.block(str(t.summary.get("prompt")))
+            self.block(str(t.summary.get("filledPrompt") or t.summary.get("prompt")))
 
     def steps(self, *, thinking: bool) -> None:
         self.heading("Steps")

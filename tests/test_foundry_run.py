@@ -279,6 +279,7 @@ def test_the_world_is_reset_to_stamped_and_recorded(tmp_path: Path) -> None:
         "today": "2027-03-15",
         "now": "2027-03-15T18:30:00",
         "world": "w001",
+        "prompt": "Mark every overdue task in my Home list as done.",
         "source": "GET /meta/today",
     }
     summary = json.loads((result.dir / "attempt.json").read_text())
@@ -288,6 +289,45 @@ def test_the_world_is_reset_to_stamped_and_recorded(tmp_path: Path) -> None:
     shown = show.render(trajectory.load(str(result.dir)), color=False)
     assert re.search(r"world\s+w001", shown)
     assert "2027-03-15 18:30:00 (GET /meta/today)" in shown
+
+
+def test_date_slots_are_filled_from_the_worlds_today_after_the_reset(tmp_path: Path) -> None:
+    task = replace(
+        load_task("todo/001"), prompt="Book it for {+8d}, or {next saturday} at the latest."
+    )
+    doors, runner, said = FakeDoors(clock=W001), FakeRunner(), []
+    result = attempt(tmp_path, doors, runner, said=said, task=task, world="w001")
+    assert result.labelled.label == "PASS"
+    # w001's today is Monday 2027-03-15
+    filled = "Book it for Tuesday 23 March, or Saturday 20 March at the latest."
+    assert runner.spec["prompt"] == filled
+    log = result.dir / EVENTS_FILE
+    assert validate(log) == []
+    events = read_events(log)
+    assert events[0]["data"]["prompt"] == task.prompt, "the first line keeps it as written"
+    assert next(e for e in events if e["kind"] == "today")["data"]["prompt"] == filled
+    summary = json.loads((result.dir / "attempt.json").read_text())
+    assert (summary["prompt"], summary["filledPrompt"]) == (task.prompt, filled)
+    # the terminal shows the user's turn once it is known, after the reset
+    assert "user:" not in said[0]
+    assert [line for line in said if line.startswith("user:")] == [f"user: {filled}\n"]
+
+
+def test_a_date_across_the_new_year_gives_its_year(tmp_path: Path) -> None:
+    task = replace(load_task("todo/001"), prompt="Due {+8d}.")
+    eve = WorldClock(today="2026-12-31", time="18:16:00", world="w025")
+    runner = FakeRunner()
+    attempt(tmp_path, FakeDoors(clock=eve), runner, task=task, world="w025")
+    assert runner.spec["prompt"] == "Due Friday 8 January 2027."
+
+
+def test_without_a_reset_the_terminal_shows_the_prompt_as_written(tmp_path: Path) -> None:
+    said: list[str] = []
+    result = attempt(tmp_path, FakeDoors(health_before=DOWN), FakeRunner(), said=said)
+    assert result.labelled.label == "INFRA"
+    assert [line for line in said if line.startswith("user:")] == [
+        "user: Mark every overdue task in my Home list as done.\n"
+    ]
 
 
 def test_an_app_on_another_world_than_the_reset_is_infra_and_runs_nothing(tmp_path: Path) -> None:

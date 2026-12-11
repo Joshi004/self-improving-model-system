@@ -26,6 +26,8 @@ from typing import Any
 
 import yaml
 
+from sims.verify.dates import slots
+
 ROOT = Path(__file__).resolve().parents[2]
 
 FIELDS = ("id", "env", "prompt", "doors", "tools", "run", "tags")
@@ -115,10 +117,16 @@ def parse_task(raw: Any, where: str) -> dict[str, Any]:
     if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 1:
         raise TaskError(f"{where}: run.max_tool_rounds: must be a whole number of 1 or more")
 
+    prompt = _text(top["prompt"], where, "prompt")
+    try:
+        slots(prompt)  # date slots such as {+8d}, filled per world (src/sims/verify/dates.py)
+    except ValueError as err:
+        raise TaskError(f"{where}: prompt: {err}") from err
+
     return {
         "id": _text(top["id"], where, "id"),
         "env": env,
-        "prompt": _text(top["prompt"], where, "prompt"),
+        "prompt": prompt,
         "doors": doors,
         "tools": tools,
         "run": RunSettings(defer=run["defer"], max_tool_rounds=rounds),

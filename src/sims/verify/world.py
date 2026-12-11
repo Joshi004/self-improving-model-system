@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any
 
 from .diff import Diff, Tables, _sort_key, diff_world, label, plain, show
-from .expect import Change, Created, Deleted, Expected
+from .expect import Change, Created, Deleted, Expected, same
 
 # (child table, foreign-key column, parent table): child rows go when their parent row is deleted
 Cascade = tuple[str, str, str]
@@ -86,7 +86,7 @@ def evaluate(
             if seed_row is None:
                 out.setup.append(f"setup error: {exp!r}: no such row in the seed")
                 continue
-            if all(seed_row.get(c) == v for c, v in exp.values.items()):
+            if all(same(seed_row.get(c), v) for c, v in exp.values.items()):
                 out.setup.append(f"setup error: {exp!r} is already true in the seed")
                 continue
             covered.add((exp.table, exp.key))
@@ -99,7 +99,7 @@ def evaluate(
                 continue
             now_row = now.get(exp.table, {}).get(exp.key, {})
             for column, value in exp.values.items():
-                if now_row.get(column) != value:
+                if not same(now_row.get(column), value):
                     out.missing.append(
                         f"missing: {name}: {column} should be {show(value)}, "
                         f"is {show(now_row.get(column))}"
@@ -139,7 +139,7 @@ def evaluate(
                     if d.table == exp.table
                     and d.kind == "created"
                     and (d.table, d.key) not in covered
-                    and all(rows[d.key].get(c) == v for c, v in exp.values.items())
+                    and all(same(rows[d.key].get(c), v) for c, v in exp.values.items())
                 ),
                 None,
             )

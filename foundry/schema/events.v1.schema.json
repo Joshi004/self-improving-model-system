@@ -394,6 +394,10 @@
                 "description": "The world the app reports (since 3.4b).",
                 "type": "string"
               },
+              "prompt": {
+                "description": "The prompt as the model read it: its date slots ({+8d}) filled from the world's today (since 3.4e). The first line keeps the prompt as written.",
+                "type": "string"
+              },
               "source": {
                 "type": "string"
               },

@@ -1,0 +1,27 @@
+# todo/008: the task as data, read by Foundry control (src/foundry/task.py).
+# For people (intent, traps, answer key): task.md. The verifier: verifier.py; its tests: gates.json.
+
+id: todo/008
+env: todo
+# {next saturday} is filled from the world's today after reset ("Saturday 5 December" on w000)
+prompt: "I didn't return the library books after all: reopen that task and make it due {next saturday}."
+doors: [mcp]
+tools:                          # every tool of the env (owner, 2026-12-11): the model picks what it needs
+  - todo__list_tasks
+  - todo__get_task
+  - todo__create_task
+  - todo__update_task
+  - todo__complete_task
+  - todo__reopen_task
+  - todo__delete_task
+  - todo__add_tags
+  - todo__remove_tags
+  - todo__add_subtask
+  - todo__complete_subtask
+  - todo__reopen_subtask
+  - todo__rename_subtask
+  - todo__delete_subtask
+run:
+  defer: true                   # McpPlugin's deferred tools (deployment default)
+  max_tool_rounds: 10           # the harness default (MAX_TOOL_ROUNDS)
+tags: [find-by-description, reopen, dates]

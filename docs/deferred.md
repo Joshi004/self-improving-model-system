@@ -42,6 +42,7 @@ gaps we have decided to live with for now. Work already planned in a later phase
 |---|---|---|---|
 | **Tasks answered only in words** ("what is due tomorrow?"). | The verifier reads the world, not the answer, so they can't be checked. | A way to check answers is designed. | 2026-12-09, phase-3.md |
 | **Prompt slots for items**, not only dates: a prompt that names a task picked per world. | Phase 3's prompts name fixed items, and the generator places them in most worlds. | The Phase 5 task factory. | 2026-12-10, 3.4 planning |
+| **Prompt paraphrases:** several wordings of one task's prompt. | Each task has one wording, apart from its date slots (3.4e), so a student could learn the wording; the worlds already vary the data and the dates. | The Phase 5 task factory, with the item slots. | 2026-12-11, 3.4e |
 | **Near misses generated from the reference solution** (drop one of its changes; add a change to a trap row; change a value), as in arXiv 2610.09142. | Hand gates and wrong solutions cover Phase 3's tasks. | The Phase 5 task factory. | 2026-12-10, 3.4 planning |
 | **A hacker model** that tries to PASS a task without doing it, and a fixer (arXiv 2606.08960). | Phase 3's tasks are few and hand-reviewed. | The Phase 5 task factory. | 2026-12-10, 3.4 planning |
 | **A second model writing the reference solution** from the prompt alone, so the verifier and the reference don't share one author's misreading. | The teacher's quick batch and the owner's review catch it for Phase 3's tasks. | The Phase 5 task factory. | 2026-12-10, 3.4 planning |

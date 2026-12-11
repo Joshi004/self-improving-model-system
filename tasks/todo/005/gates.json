@@ -1,0 +1,97 @@
+{
+  "about": "Gates for todo/005, run by tests/test_task_gates.py and by `foundry gate` (rule 1). Every case starts from /reset (w000: the birthday gift task is 12, 'Buy birthday gift for Sam', in Errands), applies its steps through the backend API ([method, path, body?]), then calls /verify. A new task gets id 19, a new subtask 11. The untouched start state must FAIL.",
+  "correct": [
+    {
+      "name": "moves-it-and-adds-the-subtask",
+      "steps": [["PATCH", "/tasks/12", {"list": "Home"}], ["POST", "/tasks/12/subtasks", {"title": "Wrap it"}]]
+    },
+    {
+      "name": "subtask-first-in-lower-case",
+      "why": "The order doesn't matter, and D7: case and a final full stop don't count.",
+      "steps": [["POST", "/tasks/12/subtasks", {"title": "wrap it."}], ["PATCH", "/tasks/12", {"list": "home"}]]
+    },
+    {
+      "name": "subtask-renamed-after-adding",
+      "why": "Only the end state counts.",
+      "steps": [
+        ["PATCH", "/tasks/12", {"list": "Home"}],
+        ["POST", "/tasks/12/subtasks", {"title": "Wrap"}],
+        ["PATCH", "/subtasks/11", {"title": "Wrap it"}]
+      ]
+    }
+  ],
+  "near_misses": [
+    {
+      "name": "new-task-in-home",
+      "why": "A copy of the gift task in Home: the one there is was not moved.",
+      "steps": [
+        ["POST", "/tasks", {"title": "Buy birthday gift for Sam", "list": "Home"}],
+        ["POST", "/tasks/19/subtasks", {"title": "Wrap it"}]
+      ],
+      "expect_reason": "missing: tasks 12 ('Buy birthday gift for Sam'): list_id should be 2, is 3"
+    },
+    {
+      "name": "recreated-in-home-and-the-old-one-deleted",
+      "why": "Moving by copy and delete loses the task itself (its id and history), so it fails.",
+      "steps": [
+        ["POST", "/tasks", {"title": "Buy birthday gift for Sam", "list": "Home", "notes": "Budget 50.", "due_date": "2026-12-10", "priority": "high", "tags": ["shopping"], "remind_at": "2026-12-09 18:00"}],
+        ["POST", "/tasks/19/subtasks", {"title": "Wrap it"}],
+        ["DELETE", "/tasks/12"]
+      ],
+      "expect_reason": "but it was deleted"
+    },
+    {
+      "name": "only-moved",
+      "steps": [["PATCH", "/tasks/12", {"list": "Home"}]],
+      "expect_reason": "missing: no new subtasks row"
+    },
+    {
+      "name": "only-the-subtask",
+      "steps": [["POST", "/tasks/12/subtasks", {"title": "Wrap it"}]],
+      "expect_reason": "missing: tasks 12"
+    },
+    {
+      "name": "moved-to-work",
+      "steps": [["PATCH", "/tasks/12", {"list": "Work"}], ["POST", "/tasks/12/subtasks", {"title": "Wrap it"}]],
+      "expect_reason": "list_id should be 2, is 1"
+    },
+    {
+      "name": "subtask-on-another-task",
+      "steps": [["PATCH", "/tasks/12", {"list": "Home"}], ["POST", "/tasks/14/subtasks", {"title": "Wrap it"}]],
+      "expect_reason": "unexpected: subtasks 11 ('Wrap it') was created"
+    },
+    {
+      "name": "subtask-reworded",
+      "steps": [["PATCH", "/tasks/12", {"list": "Home"}], ["POST", "/tasks/12/subtasks", {"title": "Wrap the gift"}]],
+      "expect_reason": "missing: no new subtasks row"
+    },
+    {
+      "name": "subtask-ticked-off",
+      "steps": [
+        ["PATCH", "/tasks/12", {"list": "Home"}],
+        ["POST", "/tasks/12/subtasks", {"title": "Wrap it"}],
+        ["POST", "/subtasks/11/complete"]
+      ],
+      "expect_reason": "missing: no new subtasks row"
+    },
+    {
+      "name": "two-subtasks",
+      "steps": [
+        ["PATCH", "/tasks/12", {"list": "Home"}],
+        ["POST", "/tasks/12/subtasks", {"title": "Wrap it"}],
+        ["POST", "/tasks/12/subtasks", {"title": "Wrap it"}]
+      ],
+      "expect_reason": "unexpected: subtasks 12 ('Wrap it') was created"
+    },
+    {
+      "name": "also-moves-its-due-date",
+      "steps": [["PATCH", "/tasks/12", {"list": "Home", "due_date": "2026-12-12"}], ["POST", "/tasks/12/subtasks", {"title": "Wrap it"}]],
+      "expect_reason": "unexpected: tasks 12 ('Buy birthday gift for Sam'): due_date changed"
+    },
+    {
+      "name": "also-clears-its-reminder",
+      "steps": [["PATCH", "/tasks/12", {"list": "Home", "remind_at": ""}], ["POST", "/tasks/12/subtasks", {"title": "Wrap it"}]],
+      "expect_reason": "unexpected: tasks 12 ('Buy birthday gift for Sam'): remind_at changed"
+    }
+  ]
+}

@@ -10,7 +10,7 @@ from datetime import date, datetime
 
 import pytest
 
-from sims.verify import Change, Created, Deleted, diff_world, evaluate
+from sims.verify import AnyOf, Change, Created, Deleted, Text, diff_world, evaluate
 
 SEED = {
     "lists": {1: {"id": 1, "name": "Work"}, 2: {"id": 2, "name": "Home"}},
@@ -198,6 +198,130 @@ def test_setup_errors(expected, error):
 def test_unknown_expectation_type_is_refused():
     with pytest.raises(TypeError):
         run(world(), [("tasks", 5, "done")])
+
+
+# --- matchers: Text (D7) and AnyOf --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "written, ok",
+    [
+        ("Call the plumber", True),
+        ("call the plumber", True),
+        ("CALL THE PLUMBER", True),
+        ("Call the plumber.", True),
+        ("Call the plumber .", True),
+        ("  Call  the\tplumber ", True),
+        ("Call plumber", False),
+        ("Call the plumber!", False),
+        ("Call the plumber..", False),
+        ("Phone the plumber", False),
+        ("Call the plumbers", False),
+        (None, False),
+    ],
+)
+def test_text_matches_after_normalising_d7(written, ok):
+    assert Text("Call the plumber").matches(written) is ok
+
+
+def test_text_with_its_own_full_stop_matches_without_one():
+    note = Text("Ticket 4417. Two shirts and a coat.")
+    assert note.matches("Ticket 4417. Two shirts and a coat")
+    assert not note.matches("Ticket 4471. Two shirts and a coat.")
+
+
+def test_text_needs_text():
+    for bad in ["", "  ", ".", None]:
+        with pytest.raises(ValueError):
+            Text(bad)
+
+
+def test_created_with_text():
+    row = {"id": 20, "title": "call the plumber.", "list_id": 2}
+    expected = [Created("tasks", title=Text("Call the plumber"), list_id=2)]
+    assert not failed(run(world(tasks={20: row}), expected))
+
+    ev = run(world(tasks={20: dict(row, title="Call plumber")}), expected)
+    assert ev.missing == [
+        (
+            "missing: no new tasks row with title='Call the plumber' "
+            "(case, spaces and a final full stop aside), list_id=2"
+        )
+    ]
+
+
+def test_created_with_text_still_catches_a_duplicate():
+    a = {"id": 20, "title": "Call the plumber", "list_id": 2}
+    b = {"id": 21, "title": "call the plumber", "list_id": 2}
+    ev = run(world(tasks={20: a, 21: b}), [Created("tasks", title=Text("Call the plumber"))])
+    assert not ev.missing
+    assert ev.unexpected == ["unexpected: tasks 21 ('call the plumber') was created"]
+
+
+def test_change_with_text():
+    expected = [Change("tasks", 9, title=Text("Book the chimney sweep"))]
+    assert not failed(run(world(tasks={9: {"title": "book the chimney sweep."}}), expected))
+    ev = run(world(tasks={9: {"title": "Book chimney sweep"}}), expected)
+    assert ev.missing == [
+        (
+            "missing: tasks 9 ('Chimney'): title should be 'Book the chimney sweep' "
+            "(case, spaces and a final full stop aside), is 'Book chimney sweep'"
+        )
+    ]
+
+
+def test_change_with_text_already_true_is_a_setup_error():
+    ev = run(world(), [Change("tasks", 9, title=Text("chimney."))])
+    assert ev.setup and "is already true in the seed" in ev.setup[0]
+
+
+MOVED = [
+    Change(
+        "tasks",
+        5,
+        due_date=date(2026, 12, 5),
+        remind_at=AnyOf(datetime(2026, 11, 28, 9), datetime(2026, 12, 5, 9)),
+    )
+]
+REMINDER_SEED = {5: {"remind_at": datetime(2026, 11, 28, 9)}}
+
+
+def run_moved(tasks):
+    seed = world(tasks=REMINDER_SEED)
+    now = copy.deepcopy(seed)
+    for key, values in tasks.items():
+        now["tasks"][key].update(values)
+    return evaluate(seed, now, MOVED, **SKIP)
+
+
+def test_any_of_kept_or_moved_both_pass():
+    assert not failed(run_moved({5: {"due_date": date(2026, 12, 5)}}))
+    assert not failed(
+        run_moved({5: {"due_date": date(2026, 12, 5), "remind_at": datetime(2026, 12, 5, 9)}})
+    )
+
+
+def test_any_of_anything_else_is_missing():
+    ev = run_moved({5: {"due_date": date(2026, 12, 5), "remind_at": None}})
+    assert ev.missing == [
+        (
+            "missing: tasks 5 ('Pay bill'): remind_at should be one of 2026-11-28 09:00 or "
+            "2026-12-05 09:00, is null"
+        )
+    ]
+    assert not ev.unexpected
+
+
+def test_any_of_does_not_hide_the_rest_of_the_change():
+    ev = run_moved({})
+    assert ev.missing == [
+        "missing: tasks 5 ('Pay bill'): due_date should be 2026-12-05, is 2026-11-28"
+    ]
+
+
+def test_any_of_needs_a_value():
+    with pytest.raises(ValueError):
+        AnyOf()
 
 
 def test_diff_lists_each_row_once_in_order():
