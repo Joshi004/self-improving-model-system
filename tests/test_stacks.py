@@ -151,6 +151,59 @@ def test_the_env_hash_covers_the_verifier_library(tmp_path: Path) -> None:
     assert env_hash("missing", tmp_path) is None, "no env folder, no hash, whatever the library"
 
 
+def test_the_verdict_hash_covers_only_what_can_change_a_verdict(tmp_path: Path) -> None:
+    """A task's worlds.json (3.4d) goes stale with the worlds, the tools, the backend or control; not with
+    the page, the tests, or the generator's code and word lists."""
+    from foundry.provenance import verdict_hash
+
+    files = {
+        "envs/todo/worlds/w000.sql": "w000",
+        "envs/todo/worlds/w001.sql": "w001",
+        "envs/todo/worlds/generate.py": "rules",
+        "envs/todo/worlds/words/home.txt": "words",
+        "envs/todo/db/schema.sql": "schema",
+        "envs/todo/backend/app.py": "backend",
+        "envs/todo/mcp/server.py": "mcp",
+        "envs/todo/control/app.py": "control",
+        "envs/todo/verify.toml": "skips",
+        "envs/todo/frontend/index.html": "page",
+        "envs/todo/tests/test_x.py": "tests",
+        "envs/todo/README.md": "readme",
+        "envs/empty/db/schema.sql": "no worlds",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+    before = verdict_hash("todo", tmp_path)
+    assert before and before == verdict_hash("todo", tmp_path)
+    for unchanged in (
+        "envs/todo/worlds/generate.py",
+        "envs/todo/worlds/words/home.txt",
+        "envs/todo/frontend/index.html",
+        "envs/todo/tests/test_x.py",
+        "envs/todo/README.md",
+    ):
+        (tmp_path / unchanged).write_text("edited")
+        assert verdict_hash("todo", tmp_path) == before, unchanged
+    for changed in (
+        "envs/todo/worlds/w001.sql",
+        "envs/todo/db/schema.sql",
+        "envs/todo/backend/app.py",
+        "envs/todo/mcp/server.py",
+        "envs/todo/control/app.py",
+        "envs/todo/verify.toml",
+    ):
+        (tmp_path / changed).write_text("edited")
+        after = verdict_hash("todo", tmp_path)
+        assert after != before, changed
+        before = after
+    (tmp_path / "envs/todo/worlds/w002.sql").write_text("a new world")
+    assert verdict_hash("todo", tmp_path) != before
+    assert verdict_hash("empty", tmp_path) is None, "no world file, no hash"
+
+
 def test_the_compose_command_names_the_project_and_the_envs_file() -> None:
     command = stacks.compose_command(Stack("todo", "todo-s2"), "up", "-d")
     assert command == [
@@ -295,6 +348,94 @@ def test_a_killed_holder_frees_the_lock(locks: Path) -> None:
         assert not stacks.is_busy(Stack("todo", "todo-s1"))
     finally:
         holder.kill()
+
+
+# --- claim: a stack for the gate --------------------------------------------------------------------
+
+
+def fake_pool(
+    monkeypatch: pytest.MonkeyPatch, running: dict[str, str | None]
+) -> list[tuple[str, str]]:
+    """Pooled stacks named in `running` exist; their control runs that hash (None: stopped). Starting
+    and building are recorded, not done."""
+    done: list[tuple[str, str]] = []
+    monkeypatch.setattr(stacks, "projects", lambda: dict.fromkeys(running, "running(5)"))
+    monkeypatch.setattr(stacks, "env_hash", lambda _env, _root=ROOT: "sha256:new")
+    monkeypatch.setattr(stacks, "running_env_hash", lambda stack: running.get(stack.project))
+    monkeypatch.setattr(
+        stacks, "build_images", lambda env, **_kw: done.append(("build", env)) or {"E": "1"}
+    )
+
+    def start(stack: Stack, environ: dict[str, str], *, exists: bool, **_kw: Any) -> None:
+        assert stacks.is_busy(stack), "started with its lock held"
+        done.append(("start" if not exists else "restart", stack.project))
+
+    monkeypatch.setattr(stacks, "start", start)
+    monkeypatch.setattr(stacks, "check_env_code", lambda stack, root=ROOT, say=print: "sha256:new")
+    monkeypatch.setattr(
+        stacks, "remove_leftovers", lambda stack: done.append(("sweep", stack.project))
+    )
+    return done
+
+
+def test_claim_takes_the_first_free_stack_that_runs_the_code_on_disk(
+    locks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done = fake_pool(
+        monkeypatch, {"todo-s1": "sha256:new", "todo-s2": "sha256:old", "todo-s3": "sha256:new"}
+    )
+    with StackLock(Stack("todo", "todo-s1")):
+        stack, lock = stacks.claim("todo", say=lambda _line: None)
+    try:
+        assert stack.project == "todo-s3", "s1 is busy, s2 is stale"
+        assert stacks.is_busy(stack)
+        assert done == [("sweep", "todo-s3")], "nothing started; leftovers swept"
+    finally:
+        lock.release()
+    assert not stacks.is_busy(stack)
+
+
+def test_claim_restarts_a_free_stale_or_stopped_stack_when_none_is_current(
+    locks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done = fake_pool(
+        monkeypatch, {"todo-s1": "sha256:new", "todo-s2": None, "todo-s3": "sha256:old"}
+    )
+    with StackLock(Stack("todo", "todo-s1")):
+        stack, lock = stacks.claim("todo", say=lambda _line: None)
+    lock.release()
+    assert stack.project == "todo-s2"
+    assert done == [("build", "todo"), ("restart", "todo-s2"), ("sweep", "todo-s2")]
+
+
+def test_claim_starts_the_next_stack_when_every_one_is_busy(
+    locks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done = fake_pool(monkeypatch, {"todo-s1": "sha256:new", "todo-s2": "sha256:new"})
+    with StackLock(Stack("todo", "todo-s1")), StackLock(Stack("todo", "todo-s2")):
+        stack, lock = stacks.claim("todo", say=lambda _line: None)
+    lock.release()
+    assert stack.project == "todo-s3"
+    assert done == [("build", "todo"), ("start", "todo-s3"), ("sweep", "todo-s3")]
+    # no pooled stack at all: the first one
+    done = fake_pool(monkeypatch, {})
+    stack, lock = stacks.claim("todo", say=lambda _line: None)
+    lock.release()
+    assert stack.project == "todo-s1" and done[1] == ("start", "todo-s1")
+
+
+def test_claim_frees_the_stack_when_starting_it_fails(
+    locks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_pool(monkeypatch, {"todo-s1": None})
+
+    def broken(*_a: Any, **_kw: Any) -> None:
+        raise StackError("todo-s1: docker compose up failed")
+
+    monkeypatch.setattr(stacks, "start", broken)
+    with pytest.raises(StackError, match="compose up failed"):
+        stacks.claim("todo", say=lambda _line: None)
+    assert not stacks.is_busy(Stack("todo", "todo-s1"))
 
 
 # --- foundry run --stack ------------------------------------------------------------------------------

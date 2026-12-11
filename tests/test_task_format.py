@@ -162,7 +162,7 @@ def test_hash_follows_the_files_that_decide_an_attempt(tmp_path: Path, name: str
     assert task_hash(task_dir) != before
 
 
-@pytest.mark.parametrize("name", ["task.md", "gates.json"])
+@pytest.mark.parametrize("name", ["task.md", "gates.json", "solution.py", "worlds.json"])
 def test_hash_ignores_files_for_people_and_gates(tmp_path: Path, name: str) -> None:
     task_dir = make_task(tmp_path)
     before = task_hash(task_dir)

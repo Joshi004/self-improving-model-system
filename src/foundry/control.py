@@ -1,8 +1,10 @@
 """An env's doors, as Foundry control uses them: health, reset, verify, and the world's clock.
 
     control door  (envs/<env>/control/app.py)   GET /health, POST /reset {"world"}, POST /verify
-    the app's API (envs/<env>/backend)           GET /meta/today: the loaded world's date, time and name
-    the MCP door                                 only its URL: the runner is the one that talks to it
+    the app's API (envs/<env>/backend)           GET /meta/today: the loaded world's date, time and name;
+                                                 any route, for a task's hand gates (src/foundry/gates.py)
+    the MCP door                                 only its URL: the runner, and the gate's solutions
+                                                 (src/foundry/toolbox.py), are the ones that talk to it
 
 A runner on the host reaches MCP at its host port; one in a container reaches it on the env's agent
 network at AGENT_MCP_URL: every env names its MCP service `mcp` and serves it on 8000 at /mcp
@@ -39,6 +41,12 @@ AGENT_MCP_URL = "http://mcp:8000/mcp"
 
 class ControlError(RuntimeError):
     """A door that did not answer as it should: the attempt is INFRA."""
+
+
+def world_names(env: str, root: Path = ROOT) -> list[str]:
+    """The env's worlds, sorted: every envs/<env>/worlds/wNNN.sql."""
+    folder = root / "envs" / env / "worlds"
+    return sorted(f.stem for f in folder.glob("w*.sql") if WORLD.match(f.stem) and f.is_file())
 
 
 @dataclass(frozen=True)
@@ -154,6 +162,15 @@ class EnvDoors:
         if not isinstance(verdict, dict) or not isinstance(verdict.get("passed"), bool):
             raise ControlError(f"/verify: not a verdict: {str(verdict)[:200]}")
         return verdict
+
+    def backend(self, method: str, path: str, body: Any = None) -> httpx.Response:
+        """One call to the app's API, as a person on the page makes it (no token). The answer is
+        returned whatever its status; only a door that doesn't answer is a ControlError."""
+        try:
+            with self._client() as client:
+                return client.request(method, f"{self.api_url}{path}", json=body)
+        except httpx.HTTPError as err:
+            raise ControlError(f"{method} {path}: {_error_text(err)}") from err
 
     def world_clock(self) -> WorldClock:
         """The world's date and time as the env's tools report them, so the stamp, the tools and

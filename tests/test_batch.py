@@ -19,10 +19,10 @@ from typing import Any
 
 import pytest
 
-from foundry import batch, stacks
+from foundry import batch, gates, stacks
 from foundry.batch import BatchError, PlanModel, PlanTask, Record, Scheduler
 from foundry.cli import main
-from foundry.task import ROOT
+from foundry.task import ROOT, load_task
 
 FIXTURES = ROOT / "tests" / "fixtures"
 FAKE_BATCH = FIXTURES / "fake_batch.py"
@@ -38,6 +38,15 @@ CAL = PlanTask("calendar/001", "calendar", "sha256:c1")
 GLM = PlanModel("glm-5.3", local=False)
 FLASH = PlanModel("glm-5.3-flash", local=False)
 LOCAL = PlanModel("local", local=True)
+
+USABLE = tuple(f"w{n:03d}" for n in range(12))
+WORLDS = gates.PlanWorlds(
+    usable=USABLE,
+    traps={w: ("any_list",) if w == "w003" else () for w in USABLE},
+    hash="sha256:worlds",
+    already_done=frozenset({"w005"}),
+)
+TODO_W = PlanTask("todo/001", "todo", "sha256:t1", WORLDS)
 
 
 # --- the plan -------------------------------------------------------------------------------------
@@ -77,6 +86,67 @@ def test_the_shipped_task_and_models_plan() -> None:
         batch.make_plan(["todo/001"], ["glm-5.3"], 0)
 
 
+def test_every_model_at_one_rep_runs_on_the_same_world_and_batches_line_up() -> None:
+    five = batch.plan_entries([TODO_W], [GLM, FLASH], 5)
+    by_rep: dict[int, set[str]] = {}
+    for e in five:
+        by_rep.setdefault(e["rep"], set()).add(e["world"])
+    assert all(len(worlds) == 1 for worlds in by_rep.values())
+    # distinct worlds while K is at most the usable count
+    picked = [by_rep[rep].pop() for rep in range(1, 6)]
+    assert len(set(picked)) == 5 and set(picked) <= set(USABLE)
+    # a quick batch's flash × 3 runs on glm × 5's first three worlds
+    three = batch.plan_entries([TODO_W], [FLASH], 3)
+    assert [e["world"] for e in three] == picked[:3]
+    # the same plan again, the same worlds; another seed, another order
+    assert batch.plan_entries([TODO_W], [GLM, FLASH], 5) == five
+    other = [batch.pick_world(1, "todo/001", USABLE, rep) for rep in range(1, 6)]
+    assert other != picked
+    # each entry carries its world's traps, and whether the task is already done there
+    assert all(e["traps"] == (["any_list"] if e["world"] == "w003" else []) for e in five)
+    assert all(e["alreadyDone"] == (e["world"] == "w005") for e in five)
+
+
+def test_reps_past_the_usable_worlds_go_round_again() -> None:
+    two = ("w001", "w002")
+    picks = [batch.pick_world(0, "todo/001", two, rep) for rep in range(1, 5)]
+    assert sorted(picks[:2]) == list(two) and picks[2:] == picks[:2]
+
+
+def test_a_task_without_worlds_runs_on_w000() -> None:
+    (entry,) = batch.plan_entries([TODO], [GLM], 1)
+    assert entry["world"] is None and entry["traps"] is None and entry["alreadyDone"] is None
+
+
+def test_the_plan_takes_each_tasks_worlds_and_refuses_a_task_its_gate_has_not_passed() -> None:
+    plan = batch.make_plan(
+        ["todo/001"], ["glm-5.3"], 2, seed=7, worlds_for=lambda _task, _root: WORLDS
+    )
+    assert plan.seed == 7 and plan.tasks[0].worlds == WORLDS
+    assert [e["world"] for e in plan.entries] == [
+        batch.pick_world(7, "todo/001", USABLE, rep) for rep in (1, 2)
+    ]
+
+    def refuse(task: Any, _root: Path) -> gates.PlanWorlds:
+        raise gates.GateError(f"{task.id}: worlds.json has flags for review: any_list passes")
+
+    with pytest.raises(BatchError) as err:
+        batch.make_plan(["todo/001"], ["glm-5.3"], 1, worlds_for=refuse)
+    assert "todo/001: worlds.json has flags for review" in str(err.value)
+    assert str(err.value).endswith("uv run foundry gate --stale")
+    # a mistyped model is named first
+    with pytest.raises(BatchError, match="unknown model"):
+        batch.make_plan(["todo/001"], ["nope"], 1, worlds_for=refuse)
+
+
+def test_the_shipped_task_plans_on_its_gated_worlds() -> None:
+    plan = batch.make_plan(["todo/001"], ["glm-5.3-flash"], 8)
+    worlds = [e["world"] for e in plan.entries]
+    assert len(set(worlds)) == 8
+    assert set(worlds) <= set(gates.plan_worlds(load_task("todo/001")).usable)
+    assert plan.tasks[0].worlds == gates.plan_worlds(load_task("todo/001"))
+
+
 def test_stacks_follow_attempts_at_once_never_more_than_an_envs_share() -> None:
     entries = batch.plan_entries([TODO, CAL], [GLM], 3)
     assert batch.stack_counts(entries, 4) == {"calendar": 3, "todo": 3}
@@ -108,6 +178,23 @@ def test_a_child_gets_the_batch_image_or_runs_on_the_host(tmp_path: Path) -> Non
     assert remote[remote.index("--batch") + 1] == f"{record.id}:1"
     assert remote[-2:] == ["--image", "sims-foundry-runner:abc"]
     assert local[-1] == "--host" and "--image" not in local
+
+
+def test_a_child_resets_to_its_entrys_world_and_an_old_entry_to_w000(tmp_path: Path) -> None:
+    entries = batch.plan_entries([TODO_W], [GLM, LOCAL], 1)
+    entries += batch.plan_entries([TODO], [GLM], 1)  # a batch from before 3.4d: no world
+    record = new_record(tmp_path, entries)
+    record.data["image"] = {"tag": "sims-foundry-runner:abc", "id": "sha256:1"}
+    stack = stacks.pool_stack("todo", 1)
+    for e in record.entries:
+        e["attemptId"] = "2026-12-11T10-00-00Z_todo-001_aaaaaa"
+    remote, local, old = (batch.child_command(record, e, stack) for e in record.entries)
+    world = entries[0]["world"]
+    at = remote.index("--attempt-id")
+    assert remote[at + 2 : at + 4] == ["--world", world]
+    assert remote[-2:] == ["--image", "sims-foundry-runner:abc"]
+    assert local[local.index("--world") + 1] == world and local[-1] == "--host"
+    assert "--world" not in old
 
 
 # --- the record -----------------------------------------------------------------------------------
@@ -266,6 +353,18 @@ def test_an_infra_attempt_is_retried_once_and_both_are_kept(tmp_path: Path) -> N
     assert any("retried as #3" in line for line in said)
 
 
+def test_a_retry_runs_on_its_entrys_world(tmp_path: Path) -> None:
+    entries = batch.plan_entries([TODO_W], [FLASH], 2)
+    sched = scheduler(tmp_path, entries, {"todo": 2}, script={"1": {"exit": 3}})
+    assert sched.drive() == 0
+    got = {e["n"]: e for e in sched.record.entries}
+    assert got[3]["retryOf"] == 1
+    assert (got[3]["world"], got[3]["traps"]) == (got[1]["world"], got[1]["traps"])
+    assert got[3]["alreadyDone"] is got[1]["alreadyDone"] is not None
+    ran = json.loads((tmp_path / "runs" / got[3]["attemptId"] / "attempt.json").read_text())
+    assert ran["world"] == got[1]["world"]
+
+
 def test_a_fail_is_a_result_not_retried(tmp_path: Path) -> None:
     sched = scheduler(
         tmp_path, batch.plan_entries([TODO], [FLASH], 1), {"todo": 1}, script={"1": {"exit": 2}}
@@ -419,6 +518,9 @@ def test_a_killed_batch_leaves_a_whole_record_and_resume_finishes_it(tmp_path: P
     script = {str(n): {"sleep": 3} for n in range(1, 5)}
     proc = start_fake_batch(tmp_path, record, script, "todo:2")
     wait_for(lambda: running_count(tmp_path, record) == 2)
+    # both children have read their script (it marks that), so the resume's empty script below
+    # can't reach them
+    wait_for(lambda: all((tmp_path / f"started-{n}").exists() for n in (1, 2)))
     proc.kill()
     proc.wait()
     # the record is whole, and its two children outlive the batch
@@ -550,7 +652,6 @@ def test_run_refuses_bad_batch_options(
 
 def test_an_attempt_id_whose_folder_exists_is_refused(tmp_path: Path) -> None:
     from foundry.attempt import RunnerError, check_attempt_id
-    from foundry.task import load_task
 
     task = load_task("todo/001")
     good = "2026-12-11T10-00-00Z_todo-001_abcdef"
@@ -558,3 +659,61 @@ def test_an_attempt_id_whose_folder_exists_is_refused(tmp_path: Path) -> None:
     (tmp_path / good).mkdir()
     with pytest.raises(RunnerError, match="exists already"):
         check_attempt_id(good, task, tmp_path)
+
+
+# --- worlds in the record and on resume -----------------------------------------------------------
+
+
+def test_the_record_keeps_the_world_seed_and_each_tasks_worlds_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = batch.Plan([TODO_W], [FLASH], 2, batch.plan_entries([TODO_W], [FLASH], 2, 5), 5)
+    monkeypatch.setattr(batch, "make_plan", lambda *_a, **_k: plan)
+    monkeypatch.setattr(batch, "env_hash", lambda _env, _home: "sha256:env")
+    driven: list[Record] = []
+    monkeypatch.setattr(batch, "_drive", lambda record, _home, _say: driven.append(record) or 0)
+    said: list[str] = []
+    assert (
+        batch.run(["todo/001"], ["glm-5.3-flash"], 2, yes=True, home=tmp_path, say=said.append) == 0
+    )
+    assert any(
+        line.startswith("  worlds:    seed 5; usable per task: todo/001 12") for line in said
+    )
+    data = json.loads(driven[0].path.read_text())
+    assert data["worldSeed"] == 5
+    assert data["tasks"] == [
+        {"id": "todo/001", "env": "todo", "hash": "sha256:t1", "worlds": "sha256:worlds"}
+    ]
+    assert [e["world"] for e in data["attempts"]] == [
+        batch.pick_world(5, "todo/001", USABLE, rep) for rep in (1, 2)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stale", "now", "says"),
+    [
+        (["solution.py changed"], "sha256:old", "worlds.json is out of date: solution.py changed"),
+        ([], "sha256:new", "worlds.json changed since the batch started"),
+    ],
+)
+def test_resume_says_when_a_tasks_worlds_moved_and_asks(
+    stale: list[str],
+    now: str,
+    says: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task("todo/001")
+    monkeypatch.setattr(batch, "load_task", lambda _id, _home: task)
+    monkeypatch.setattr(gates, "stale", lambda _task, _root: stale)
+    monkeypatch.setattr(gates, "worlds_hash", lambda _task: now)
+    record = new_record(
+        tmp_path,
+        batch.plan_entries([TODO_W], [FLASH], 1),
+        tasks=[{"id": "todo/001", "env": "todo", "hash": task.hash, "worlds": "sha256:old"}],
+    )
+    said: list[str] = []
+    code = batch.resume(record.id, home=tmp_path, say=said.append, ask=lambda _q: "n")
+    assert code == batch.NOT_STARTED_EXIT
+    assert f"  ! task todo/001's {says}" in said
+    assert said[-1] == "not resumed"

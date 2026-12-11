@@ -53,14 +53,9 @@ def label(
         reasons.append(f"env unhealthy after the run: {describe_health(post_health)}")
 
     # two clocks in one attempt make its verdict meaningless (notes04 §7)
-    details = verdict.get("details") if verdict else None
-    details = details if isinstance(details, dict) else {}
-    judged_now, judged_today = details.get("clock"), details.get("today")
-    if now and isinstance(judged_now, str):
-        if _instant(judged_now) != _instant(now):
-            reasons.append(f"clock: run stamped {now}, verifier used {judged_now}")
-    elif today and isinstance(judged_today, str) and judged_today != today:
-        reasons.append(f"clock: run stamped {today}, verifier used {judged_today}")
+    mismatch = clock_mismatch(verdict, today=today, now=now)
+    if mismatch:
+        reasons.append(mismatch)
 
     if verdict is None and not reasons:
         reasons.append("no verdict")
@@ -68,6 +63,26 @@ def label(
     if reasons:
         return Labelled("INFRA", reasons)
     return Labelled("PASS" if verdict and verdict["passed"] else "FAIL", [])
+
+
+def clock_mismatch(
+    verdict: dict[str, Any] | None, *, today: str | None = None, now: str | None = None
+) -> str | None:
+    """Why the verdict was judged on another clock than the one the run had, or None when it wasn't.
+
+    Compares `now` (the date and time) with the verdict's `details.clock`; a verdict from before 3.4b has
+    no clock, so then `today` is compared with `details.today`. Used by attempts (label above) and by the
+    gate (src/foundry/gates.py), whose solutions run on the clock of the world they reset to.
+    """
+    details = verdict.get("details") if verdict else None
+    details = details if isinstance(details, dict) else {}
+    judged_now, judged_today = details.get("clock"), details.get("today")
+    if now and isinstance(judged_now, str):
+        if _instant(judged_now) != _instant(now):
+            return f"clock: run stamped {now}, verifier used {judged_now}"
+    elif today and isinstance(judged_today, str) and judged_today != today:
+        return f"clock: run stamped {today}, verifier used {judged_today}"
+    return None
 
 
 def _instant(text: str) -> datetime | str:

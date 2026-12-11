@@ -2,7 +2,8 @@
 
 **Status:** in progress. 3.0–3.3 closed (2026-12-10). 3.4 rebuilt into 3.4a–3.4e around worlds and a gate
 (2026-12-10, research and design in `notes/notes05.md` §2). D1–D6, D9, D10 and D16–D18 decided, D15 in part; the
-rest are open, each with a recommendation. 3.4a and 3.4b closed (2026-12-10); 3.4c in progress.
+rest are open, each with a recommendation. 3.4a and 3.4b closed (2026-12-10), 3.4c and 3.4d closed (2026-12-11); 3.4e
+next.
 
 **What this is:** the zoomed-in plan for Phase 3 of `docs/03-trajectory-framework-plan.md`, split into sub-phases
 (3.0 to 3.9) that are built and closed one after another.
@@ -94,9 +95,9 @@ Status marks: ⬜ not started · 🔄 in progress · ✅ closed · ⏸ on hold
 | 3.3 | Report and sample: pass rates per task × model; picking attempts to read | S | — | ✅ |
 | 3.4a | The to-do app grows (reopen, tags, subtasks, reminders), gets its own clock; tools frozen | M | D10, D18; look at the page | ✅ |
 | 3.4b | Worlds, the mechanics: reset and runs take a world; the stamp shows its day and time | M | — | ✅ |
-| 3.4c | Worlds, the generator: 50 worlds from reviewed word lists | M | review the word lists and a few worlds | 🔄 |
-| 3.4d | The gate: reference and wrong solutions, `foundry gate`, batches spread over worlds | M | — (D16 decided) | ⬜ |
-| 3.4e | To-do tasks: about 9 new ones, gated over the worlds, each with a quick batch | L | D7, D8; sign off each verifier | ⬜ |
+| 3.4c | Worlds, the generator: 50 worlds from reviewed word lists | M | review the word lists and a few worlds | ✅ |
+| 3.4d | The gate: reference and wrong solutions, `foundry gate`, batches spread over worlds | M | — (D16 decided) | ✅ |
+| 3.4e | To-do tasks: about 9 new ones, gated over the worlds, each with a quick batch | L | D7; sign off each verifier | ⬜ |
 | 3.5 | Second app, built from the template, with its worlds | L | D11, its task list; look at the app; review its word lists and worlds | ⬜ |
 | 3.6 | Second-app tasks: about 8 | L | sign off each verifier | ⬜ |
 | 3.7 | The 200-attempt batch, after a pilot | M | D12, D13; the go-ahead | ⬜ |
@@ -131,7 +132,7 @@ Size is relative: S small, M medium, L large. The L ones are large mostly becaus
 | D5 | What a batch does with an INFRA attempt | 3.2 | Retry once; keep both | Retry once; keep both (2026-12-10) |
 | D6 | Start states: one shared seed per app, or many | 3.4b | Many generated worlds (notes05 §2) | Many worlds per env, made ahead of time by the env's generator (w000 = today's seed); each task lists the worlds it fits (`worlds.json`); traps are labels, not filters (2026-12-10) |
 | D7 | How verifiers match text the model writes (a new task's title, an edited note) | 3.4e | Exact after normalising case, spaces and a trailing full stop | — |
-| D8 | Tasks whose right answer is to change nothing (an impossible request) | 3.4e | Leave them out of Phase 3 | — |
+| D8 | Tasks whose right answer is to change nothing (an impossible request) | 3.4e | Leave them out of Phase 3 | The gate allows them: an untouched world that PASSes is a warning, and the world is used, marked `alreadyDone`; the same for w000's start case. Writing such tasks is for later (owner, 2026-12-11) |
 | D9 | The to-do app's MCP tools | 3.4a | Enrich the app first, then freeze its tools | Enrich first (reopen, tags, subtasks, reminders with a time), then freeze; in Phase 3 a missing tool can still be added with your OK, and the list is frozen again; a later task pipeline never adds tools (2026-12-10) |
 | D10 | The to-do task list | 3.4a | Claude redrafts Appendix A for the grown app and the worlds | Appendix A as redrafted: todo/002–011, the long one (011) last and allowed to move (2026-12-10) |
 | D11 | The second app | 3.5 | Calendar | — |
@@ -171,8 +172,12 @@ Size is relative: S small, M medium, L large. The L ones are large mostly becaus
   plumber" or end with a full stop. Fully exact makes such tasks fail for nothing; loose matching ("contains
   plumber") lets wrong answers pass. The recommendation is one named helper in `sims.verify` that a verifier opts
   into, field by field. This is a gate rule, so it is yours.
-- **D8:** the gate test requires the untouched start state to FAIL. A task whose right answer is "change nothing"
-  passes on the start state, so it would need an exception to that rule. That is worth doing later, not now.
+- **D8:** the gate test required the untouched start state to FAIL. A task whose right answer is "change nothing"
+  passes on the start state, so it needed an exception to that rule.
+  - Decided (2026-12-11): the gate warns instead of stopping, so already-solved cases can become training data
+    later. The world is used, and `worlds.json` and each batch entry mark it `alreadyDone`.
+  - A verifier that passes everything is still caught by rule 3 (when the task has wrong solutions) and by the hand
+    gates' near misses.
 - **D9:** the tools belong to the env, which stays yours; tasks choose among them. A later pipeline that writes
   tasks must never need a new tool, so the app is made complete first: every field can be read and written
   through some tool, and every action in the activity log has one (reopen was missing). Tags, subtasks and
@@ -202,7 +207,9 @@ Size is relative: S small, M medium, L large. The L ones are large mostly becaus
   resets or stack starts take a real share of the time.
 - **D16:** the gate rules, yours to decide:
   1. The hand gates (`gates.json`) pass on w000, as today.
-  2. On every world a task uses, the untouched world FAILs and the reference solution PASSes.
+  2. On every world a task uses, the reference solution PASSes. The untouched world should FAIL.
+     - If it PASSes, the task is already done there: the world is used, marked `alreadyDone`, and the gate warns
+       (D8, owner, 2026-12-11; until then this stopped the gate).
      - A world is left out quietly only when every reason the reference FAILs is a `setup error`: the world
        lacks what the task needs (no overdue Home task, say).
      - A `missing:` or `unexpected:` reason on the reference stops the gate and is shown to you: the verifier or
@@ -247,7 +254,7 @@ You:            D1 any time before 3.7
                 D2–D5 before 3.1 and 3.2
                 D10 and D18 before 3.4a; look at the page
                 3.4c: review the word lists and a few worlds
-                D7 and D8 before 3.4e; then sign off the to-do verifiers in groups, while 3.5 is built
+                D7 before 3.4e; then sign off the to-do verifiers in groups, while 3.5 is built
                 D11 before 3.5; sign off the second app's verifiers during 3.6
                 D12, D13 and the go-ahead for 3.7
                 3.8: read 20 trajectories
@@ -835,7 +842,7 @@ world it ran on.
 
 ---
 
-## 3.4c Worlds: the generator 🔄
+## 3.4c Worlds: the generator ✅
 
 **Goal:** 50 to-do worlds, made by code that belongs to the env, so attempts start from varied data and dates.
 
@@ -875,7 +882,7 @@ world it ran on.
 - Every world loads (3.4b's test, now over all 50).
 - **You** review the word lists and three worlds, on the page.
 
-**Result:** built 2026-12-10; waiting for the owner's review of the word lists and three worlds.
+**Result:** closed 2026-12-11, after the owner reviewed the word lists and three worlds (built 2026-12-10).
 - **Built:**
   - `envs/todo/worlds/generate.py`, which writes w001–w049 (the hand-written w001 is replaced);
   - the word lists in `envs/todo/worlds/words/`: 38 entries per list, the named items, 30 first names;
@@ -915,7 +922,7 @@ world it ran on.
   - `foundry run todo/001` (glm-5.3) PASSes on w001 (16 tasks; completes 386 and 391, leaves the overdue but
     done 389 and 393) and on w003 (31 tasks; completes 73, 74 and 81, leaves 76 and the task due today, 91).
     The stamp shows each world's day and time.
-- **For the owner's review:**
+- **Reviewed by the owner (2026-12-11):**
   - the word lists: `envs/todo/worlds/words/` (named, work, home, errands, people);
   - three worlds, on the page with `uv run foundry reset todo --world <w>`:
     - w001: small, Monday 14:02;
@@ -926,7 +933,7 @@ world it ran on.
 
 ---
 
-## 3.4d The gate ⬜
+## 3.4d The gate ✅
 
 **Goal:** a task is checked on every world, mechanically, before it is used, and batches run each task on the
 worlds it fits.
@@ -986,7 +993,44 @@ worlds it fits.
 - A quick batch, todo/001 × glm-5.3-flash × 8: eight attempts on eight worlds, shown by the report's `--list`.
 - How long `foundry gate` takes for one task, measured.
 
-**Result:**
+**Result:** closed 2026-12-11.
+- **Built as planned,** with these changes (also in the change log):
+  - **No "hand gates off" switch.** The gate always runs both rules and reports rule 1 (hand gates on w000) and
+    rule 2 (worlds) apart, so a broken verifier shows its rule 2 stops even when the hand gates catch it too.
+  - **`gates.json` is in `worlds.json`'s inputs** (rule 1 runs it), and `GATE_VERSION` marks every `worlds.json`
+    stale when the gate's own rules change.
+  - **Rule 2 stops on two more inconsistent-verifier cases:** the untouched world FAILs with a setup error but the
+    reference PASSes; a wrong solution FAILs with a setup error.
+  - **The gate waits for the stack's health door** (up to 30 s) after claiming it: the MCP service has no compose
+    healthcheck, and the first run right after a restart failed with `mcp down` (`docs/deferred.md`).
+  - Smaller: `stacks.up()` split into `build_images()` and `start()`, and a new `claim()` (a free current stack,
+    else restart a free stale one, else start the next); `match_tasks` moved to `task.py`; `mcp` and `anyio` are
+    main dependencies; `label.clock_mismatch()` shared by attempts and the gate; `EnvDoors.backend()` for the
+    hand gates.
+- **todo/001:** `uv run foundry gate todo/001` uses 48 worlds; w007 and w018 are left out ("setup error: the seed
+  has no overdue open Home task"). Traps: `any_list` on all 48, `due_today_counts` on 33; w000 has both. No flags.
+  Rule 1: all 11 hand cases as expected. Checked against the world files' headers.
+- **The broken-verifier check:** a copy of todo/001 whose verifier counts due today as overdue (`todo/901`, deleted
+  afterwards) stopped under rule 2 with `missing:` on 35 worlds: the 33 that have the due-today trap, and w007 and
+  w018, which have an open Home task due today but none overdue. Rule 1 reported its 4 failing cases apart; rule 3 flagged
+  too. Exit 2 in 9 s.
+- **Timing:** 15 s for todo/001 on a current stack (50 worlds, 3 solutions each); 16 s with a stale stack
+  restarted. A second run writes a byte-identical `worlds.json`.
+- **The quick batch** (todo/001 × glm-5.3-flash × 8, seed 0): 8/8 PASS on 8 different worlds (w001, w004, w008,
+  w015, w033, w034, w039, w049), each attempt stamped with its world's date; `--list` shows the world column.
+- **Checks:** 769 Python tests (20 skipped, all in the vendored harness), 291 env tests and 75 runner tests pass;
+  ruff is clean on `src/` and `tests/`.
+- **Found on the way:** the killed-batch test raced. It killed the batch as soon as the record said "running",
+  before the fake children had read their script, which the resume step then emptied. It now waits for the
+  children's start markers.
+- **Changed after closing (2026-12-11, owner; D8):** an untouched world that PASSes is no longer a stop.
+  - In rule 2 the world is used, marked `alreadyDone` in `worlds.json` and on batch entries, and the gate warns. It
+    warns louder when every usable world is already done.
+  - In rule 1, the start case on w000 gives a warning, not a problem.
+  - `GATE_VERSION` is 2, and todo/001 was gated again. Its file changed only in `v` and `"alreadyDone": 0`.
+  - Checked with a temporary copy, `todo/902`, whose verifier had no setup error (deleted afterwards):
+    - w007 and w018 were used and marked already done, with the warning;
+    - exit 0, in 16 s.
 
 ---
 
@@ -1015,7 +1059,7 @@ sign-off.
     before it reaches you.
 - **Delivered in groups** of 3–4 tasks, so your sign-offs can start before all tasks are written.
 
-**Decide first:** D7, D8.
+**Decide first:** D7 (D8 decided 2026-12-11).
 
 **Check:**
 - `foundry gate --stale` finds nothing to do, and `uv run pytest tests/test_task_gates.py` passes for every task,
@@ -1293,3 +1337,6 @@ due date or done flag changes.
 | 2026-12-10 | 3.4b closed. Changed from the plan: `world.clock`, not `world.now` (the name was taken by `world.now(table)`); the spec's time is a `time` field beside `today`; the template's world mechanics moved here from 3.5 (owner); a world the app reports that isn't the one reset to is INFRA |
 | 2026-12-10 | 3.4c started. Owner: every third world large (30–40 tasks, for todo/011), and a `foundry reset` command to load a world without running a model |
 | 2026-12-10 | 3.4c built, waiting for the owner's review. Beyond the plan: choices from sha256 (not `random`), whole-task word-list entries, situations placed where chance missed them, every weekday 7 times, a reminder's year on the page, `check_world` takes the env. 3.4d: `worlds.json` should hash only `wNNN.sql` |
+| 2026-12-11 | 3.4c closed, after the owner reviewed the word lists and three worlds. 3.4d started. Owner: a rule 3 flag blocks the task until resolved; an untouched world that PASSes stops the gate (never left out quietly) |
+| 2026-12-11 | 3.4d closed. Changed from the plan: no hand-gates-off switch (rules 1 and 2 are reported apart); `gates.json` in `worlds.json`'s inputs; `GATE_VERSION`; rule 2 also stops when U FAILs with a setup error but the reference PASSes, and when a wrong solution FAILs with a setup error; the gate waits for the health door after claiming a stack. Added: `stacks.claim()`, `foundry batch run --world-seed`, a world column in the report |
+| 2026-12-11 | D8 decided (owner): an untouched world that PASSes is a gate warning, not a stop. The world is used and marked `alreadyDone` (in `worlds.json` and on batch entries); w000's start case warns too. `GATE_VERSION` 2; todo/001 gated again |

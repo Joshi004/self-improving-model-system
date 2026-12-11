@@ -4,6 +4,8 @@
     uv run foundry stack ls [<env>]                    state, env code, busy or free, page and ports
     uv run foundry stack down <env>                    removes them and their volumes
 
+`claim(env)` hands one pooled stack, locked, to a user that needs it for a while (`foundry gate`).
+
 A stack is a Compose project of envs/<env>/compose.yaml: its own database, MCP server, control door
 and networks. The env's own stack (`todo`, named by COMPOSE_PROJECT_NAME in envs/<env>/.env, on the
 ports set there) is the one a person starts and watches, the gate tests use and a plain
@@ -335,6 +337,57 @@ def page_url(ports: dict[str, int]) -> str:
     return f"http://127.0.0.1:{ports['frontend']}" if "frontend" in ports else "-"
 
 
+def build_images(
+    env: str, *, root: Path = ROOT, say: Callable[[str], None] = print
+) -> dict[str, str]:
+    """Builds the env's images for the code on disk, tagged with its hash (cached when nothing changed);
+    the compose environment its pooled stacks start with."""
+    if not (root / "envs" / env / "compose.yaml").is_file():
+        raise StackError(f"no envs/{env}/compose.yaml")
+    if not (root / "envs" / env / ".env").is_file():
+        raise StackError(f"envs/{env}/.env: not found (copy .env.example and set the token)")
+    hash_ = env_hash(env, root)
+    environ = stack_environ(env, hash_)
+    tag = image_tag(hash_, env)
+    say(f"building {env}'s images, tag {tag} (cached when nothing changed)")
+    started = time.monotonic()
+    built = _docker(
+        compose_command(pool_stack(env, 1), "build", root=root), env=environ, capture=False
+    )
+    if built.returncode != 0:
+        raise StackError(f"the {env} images did not build (exit {built.returncode})")
+    say(f"images ready in {time.monotonic() - started:.1f} s")
+    return environ
+
+
+def start(
+    stack: Stack,
+    environ: dict[str, str],
+    *,
+    exists: bool,
+    why: str = "stopped or stale",
+    root: Path = ROOT,
+    say: Callable[[str], None] = print,
+) -> None:
+    """(Re)starts a pooled stack from images build_images made; the caller holds its lock. An existing
+    stack is removed with its volumes first: Postgres loads the schema only into an empty volume."""
+    if exists:
+        say(f"{stack.name}: removing ({why})")
+        down = _docker(
+            compose_command(stack, "down", "-v", "--remove-orphans", root=root), env=environ
+        )
+        if down.returncode != 0:
+            raise StackError(f"{stack.name}: docker compose down failed: {_tail(down)}")
+    started = time.monotonic()
+    proc = _docker(
+        compose_command(stack, "up", "-d", "--no-build", "--wait", root=root), env=environ
+    )
+    if proc.returncode != 0:
+        raise StackError(f"{stack.name}: docker compose up failed: {_tail(proc)}")
+    took = time.monotonic() - started
+    say(f"{stack.name}: started in {took:.1f} s, page {page_url(published_ports(stack, root))}")
+
+
 def up(
     env: str,
     n: int,
@@ -346,24 +399,9 @@ def up(
     """Starts `<env>-s1` … `<env>-sN` on the env code on disk; current ones are left as they are."""
     if n < 1:
         raise StackError("-n must be 1 or more")
-    if not (root / "envs" / env / "compose.yaml").is_file():
-        raise StackError(f"no envs/{env}/compose.yaml")
-    if not (root / "envs" / env / ".env").is_file():
-        raise StackError(f"envs/{env}/.env: not found (copy .env.example and set the token)")
-    hash_ = env_hash(env, root)
-    environ = stack_environ(env, hash_)
-    tag = image_tag(hash_, env)
+    environ = build_images(env, root=root, say=say)
+    hash_ = environ["SIMS_ENV_HASH"]
     known = projects()
-
-    say(f"building {env}'s images, tag {tag} (cached when nothing changed)")
-    started = time.monotonic()
-    built = _docker(
-        compose_command(pool_stack(env, 1), "build", root=root), env=environ, capture=False
-    )
-    if built.returncode != 0:
-        raise StackError(f"the {env} images did not build (exit {built.returncode})")
-    say(f"images ready in {time.monotonic() - started:.1f} s")
-
     for i in range(1, n + 1):
         stack = pool_stack(env, i)
         exists = stack.project in known
@@ -371,24 +409,72 @@ def up(
             say(f"{stack.name}: running, current: left as it is")
             continue
         with StackLock(stack, root):
-            if exists:
-                why = "--recreate" if recreate else "stopped or stale"
-                say(f"{stack.name}: removing ({why})")
-                down = _docker(
-                    compose_command(stack, "down", "-v", "--remove-orphans", root=root), env=environ
-                )
-                if down.returncode != 0:
-                    raise StackError(f"{stack.name}: docker compose down failed: {_tail(down)}")
-            started = time.monotonic()
-            proc = _docker(
-                compose_command(stack, "up", "-d", "--no-build", "--wait", root=root), env=environ
+            why = "--recreate" if recreate else "stopped or stale"
+            start(stack, environ, exists=exists, why=why, root=root, say=say)
+
+
+def claim(
+    env: str, *, root: Path = ROOT, say: Callable[[str], None] = print
+) -> tuple[Stack, StackLock]:
+    """A pooled stack of the env for one user that needs it for a while (`foundry gate`), its lock
+    held: the first free one that runs the code on disk; else the first free stale or stopped one,
+    restarted; else the next number, started. Leftover runner containers are removed. The caller
+    releases the lock."""
+    known = projects()
+    want = env_hash(env, root)
+    pool = pool_stacks(env, known)
+
+    def take(stack: Stack) -> StackLock | None:
+        try:
+            return StackLock(stack, root).acquire()
+        except StackBusy:
+            return None
+
+    chosen: tuple[Stack, StackLock] | None = None
+    for stack in pool:
+        lock = take(stack)
+        if lock is None:
+            continue
+        if want and running_env_hash(stack) == want:
+            chosen = (stack, lock)
+            break
+        lock.release()
+    if chosen is None:
+        for stack in pool:
+            lock = take(stack)
+            if lock is None:
+                continue
+            try:
+                start(stack, build_images(env, root=root, say=say), exists=True, root=root, say=say)
+            except BaseException:
+                lock.release()
+                raise
+            chosen = (stack, lock)
+            break
+    if chosen is None:
+        number = max((s.number or 0 for s in pool), default=0) + 1
+        stack = pool_stack(env, number)
+        lock = StackLock(stack, root).acquire()
+        try:
+            start(
+                stack,
+                build_images(env, root=root, say=say),
+                exists=stack.project in known,
+                root=root,
+                say=say,
             )
-            if proc.returncode != 0:
-                raise StackError(f"{stack.name}: docker compose up failed: {_tail(proc)}")
-            took = time.monotonic() - started
-            say(
-                f"{stack.name}: started in {took:.1f} s, page {page_url(published_ports(stack, root))}"
-            )
+        except BaseException:
+            lock.release()
+            raise
+        chosen = (stack, lock)
+    stack, lock = chosen
+    try:
+        check_env_code(stack, root, say)
+        remove_leftovers(stack)
+    except BaseException:
+        lock.release()
+        raise
+    return stack, lock
 
 
 def down(env: str, *, root: Path = ROOT, say: Callable[[str], None] = print) -> bool:

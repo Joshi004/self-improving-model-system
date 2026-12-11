@@ -3,18 +3,22 @@
 A task folder holds:
   task.yaml    what the model is given and may use (read here)
   verifier.py  how the end state is judged (run by the env's control door)
-  gates.json   cases that prove the verifier right (tests/test_task_gates.py)
+  gates.json   cases that prove the verifier right on w000 (gate rule 1, src/foundry/gates.py)
+  solution.py  the reference solution and wrong ones, run on every world by `foundry gate` (3.4d)
+  worlds.json  written by `foundry gate`: the worlds the task may use, and their traps
   task.md      for people: intent, traps, answer key
 
 The task hash fingerprints task.yaml and verifier.py, the two files that change what the model
 sees or how it is judged. Every attempt records it, so attempts can be grouped by the exact task
-they ran. task.md and gates.json do not change an attempt, so they are not in it.
+they ran. task.md, gates.json, solution.py and worlds.json do not change an attempt, so they are not
+in it (worlds.json records the hashes of what it was computed from, task.hash among them).
 
 Only Foundry control reads task.yaml; the runner gets what it needs through spec.json (2.2).
 """
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -133,6 +137,21 @@ def task_hash(folder: Path) -> str:
         digest.update(f"{name}\0{len(data)}\0".encode())
         digest.update(data)
     return f"sha256:{digest.hexdigest()}"
+
+
+def task_ids(root: Path = ROOT) -> list[str]:
+    return [f"{d.parent.name}/{d.name}" for d in task_dirs(root)]
+
+
+def match_tasks(patterns: list[str], known: list[str]) -> list[str]:
+    """Task ids matching any of the patterns, in id order; a pattern matching nothing is refused."""
+    chosen: set[str] = set()
+    for pattern in patterns:
+        found = [t for t in known if fnmatch.fnmatchcase(t, pattern)]
+        if not found:
+            raise TaskError(f"{pattern!r}: matches no task (tasks: {', '.join(known)})")
+        chosen.update(found)
+    return sorted(chosen)
 
 
 def task_dirs(root: Path = ROOT) -> list[Path]:

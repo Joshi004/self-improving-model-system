@@ -122,6 +122,42 @@ def test_the_token_goes_on_reset_and_verify_only() -> None:
 W007_CLOCK = {"today": "2027-01-04", "now": "2027-01-04T07:15:00", "world": "w007"}
 
 
+def test_the_backend_door_sends_a_call_as_the_page_does_and_returns_any_answer() -> None:
+    """The hand gates' steps (src/foundry/gates.py): no token, the answer kept whatever its status."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/tasks/99":
+            return httpx.Response(404, json={"detail": "no task 99"})
+        return httpx.Response(200, json={"id": 5, "done": True})
+
+    d, seen = doors(answer)
+    assert d.backend("POST", "/tasks/5/complete").json() == {"id": 5, "done": True}
+    assert d.backend("PATCH", "/tasks/99", {"due_date": "2026-12-31"}).status_code == 404
+    assert [(r.method, r.url.path, r.headers.get("authorization")) for r in seen] == [
+        ("POST", "/tasks/5/complete", None),
+        ("PATCH", "/tasks/99", None),
+    ]
+    assert json.loads(seen[1].content) == {"due_date": "2026-12-31"}
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused", request=request)
+
+    gone, _ = doors(refuse)
+    with pytest.raises(ControlError, match="POST /tasks/5/complete: ConnectError"):
+        gone.backend("POST", "/tasks/5/complete")
+
+
+def test_world_names_are_the_envs_world_files_sorted(tmp_path: Path) -> None:
+    from foundry.control import world_names
+
+    worlds = tmp_path / "envs" / "todo" / "worlds"
+    (worlds / "words").mkdir(parents=True)
+    for name in ("w010.sql", "w000.sql", "w002.sql", "generate.py", "w1.sql", "notes.sql"):
+        (worlds / name).write_text("")
+    assert world_names("todo", tmp_path) == ["w000", "w002", "w010"]
+    assert world_names("missing", tmp_path) == []
+
+
 def test_reset_names_its_world_and_w000_by_default() -> None:
     def answer(request: httpx.Request) -> httpx.Response:
         world = json.loads(request.content)["world"]

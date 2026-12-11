@@ -21,6 +21,7 @@ gaps we have decided to live with for now. Work already planned in a later phase
 |---|---|---|---|
 | **The Foundry UI** (Phase 2.5): an attempt list, a reader, a live view, runs and hand reviews from a browser. The plan is kept in `docs/implementation/phase-2.5.md`. | We stay with the CLI for now. | Reading attempts in the terminal becomes the bottleneck (Phase 3.8's hand review is the first test). | 2026-12-09, docs/03 |
 | **Running on a Linux server.** Nothing in the design ties Foundry to the Mac. | Phase 3 runs on the Mac. | Batches outgrow the Mac. | 2026-12-09, phase-3.md |
+| **A compose healthcheck for the env's MCP service.** Right after a stack (re)starts, its MCP server can refuse connections for a moment; `foundry gate` waits for the health door (up to 30 s), but a batch's first attempt on a freshly started stack doesn't (3.4d's quick batch didn't hit it). | Not seen in a batch yet. | An attempt on a just-started stack is INFRA with `mcp down`. | 2026-12-11, 3.4d |
 
 ## Environments
 

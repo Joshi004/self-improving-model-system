@@ -5,6 +5,7 @@
     uv run foundry show <attempt|latest> [--raw] [--thinking] [--setup]  # read one attempt
     uv run foundry stack up <env> -n N [--recreate] | ls [<env>] | down <env>   # copies of an env
     uv run foundry reset <env> [--world wNNN] [--stack NAME]           # load a world, to look at it
+    uv run foundry gate <tasks|patterns> | --stale [--stack NAME]      # check tasks on every world
     uv run foundry batch run --tasks <ids|patterns> --models <names> -k K [--parallel N] ...
     uv run foundry batch resume <batch|latest>                         # many attempts, in parallel
     uv run foundry report <batch|latest> [--json | --list ...]         # pass rates per task × model
@@ -27,6 +28,13 @@ the runner ended. SIGTERM is handled like Ctrl-C, so the runner is removed then 
 look at the world on the env's page. It takes the stack's lock only while it resets: 0 when the world
 is loaded, 1 when it could not be (an unknown world, a stale or stopped stack), 4 when a run holds the
 stack.
+
+`gate` checks tasks before they are used (src/foundry/gates.py, D16): each task's hand gates on
+w000, then its reference and wrong solutions on every world; it writes the task's worlds.json, which
+batches need. `--stale` picks the tasks whose worlds.json is missing or out of date. It runs on a free
+pooled stack that runs the current code (starting or restarting one if needed), or on `--stack`. It
+exits 0 when every worlds.json was written, 2 when a task stopped or was flagged (nothing written, or
+written with flags that block it), 3 INFRA, 1 when it could not start, 4 when `--stack` is busy.
 
 `batch` runs tasks × models × K attempts over a pool of stacks, each attempt a `foundry run` child
 process, and records them in batches/<batch>/ (src/foundry/batch.py). It names each child's attempt
@@ -54,7 +62,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
-from foundry import batch, container, report, show, stacks, trajectory
+from foundry import batch, container, gates, report, show, stacks, trajectory
 from foundry.attempt import (
     DEFAULT_TIMEOUT_S,
     HOST,
@@ -68,7 +76,7 @@ from foundry.attempt import (
 )
 from foundry.control import DEFAULT_WORLD, ControlError, EnvDoors
 from foundry.models import ModelChoiceError, choose_model
-from foundry.task import TaskError, load_task
+from foundry.task import TaskError, load_task, match_tasks, task_ids
 
 
 @contextmanager
@@ -204,6 +212,33 @@ def _ports_or_none(stack: stacks.Stack) -> dict[str, int] | None:
         return None
 
 
+def _gate(args: argparse.Namespace) -> int:
+    try:
+        known = task_ids()
+        chosen = match_tasks(args.tasks, known) if args.tasks else known
+        if args.stale:
+            stale = {t: gates.stale(load_task(t)) for t in chosen}
+            chosen = [t for t, reasons in stale.items() if reasons]
+            for t in chosen:
+                print(f"{t}: {'; '.join(stale[t])}")
+            if not chosen:
+                print("every worlds.json is fresh: nothing to do")
+                return 0
+    except TaskError as err:
+        print(f"foundry gate: {err}", file=sys.stderr)
+        return 1
+    try:
+        with _sigterm_as_ctrl_c():
+            return gates.run_gate(
+                chosen, stack_name=args.stack, say=lambda line: print(line, flush=True)
+            )
+    except KeyboardInterrupt:
+        print(
+            "foundry gate: stopped; the task being checked has no new worlds.json", file=sys.stderr
+        )
+        return 130
+
+
 def _batch(args: argparse.Namespace) -> int:
     try:
         if args.action == "resume":
@@ -214,6 +249,7 @@ def _batch(args: argparse.Namespace) -> int:
             args.k,
             parallel=args.parallel,
             timeout=args.timeout,
+            world_seed=args.world_seed,
             dry_run=args.dry_run,
             yes=args.yes,
             command_line=shlex.join(["foundry", *args.argv]),
@@ -400,6 +436,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reset.set_defaults(handler=_reset)
 
+    gate = commands.add_parser(
+        "gate",
+        help="check tasks on every world (hand gates, reference and wrong solutions); writes worlds.json",
+        description=(
+            "Check each task before use (D16): its hand gates on w000, then on every world the "
+            "untouched world must FAIL and the reference PASS; wrong solutions label each world's "
+            "traps. Writes tasks/<env>/<id>/worlds.json. Exit code: 0 written, 2 stopped or flagged, "
+            "3 INFRA, 1 not started, 4 stack busy."
+        ),
+    )
+    gate.add_argument(
+        "tasks", nargs="*", metavar="TASK", help="task ids or patterns, quoted: todo/001 'todo/*'"
+    )
+    gate.add_argument(
+        "--stale",
+        action="store_true",
+        help="only the tasks whose worlds.json is missing or out of date (all tasks if none named)",
+    )
+    gate.add_argument(
+        "--stack",
+        metavar="NAME",
+        help="run on this copy of the env, for example todo-s2 (default: a free one, started if needed)",
+    )
+    gate.set_defaults(handler=_gate)
+
     batches = commands.add_parser(
         "batch",
         help="run tasks × models × K attempts over copies of their envs, in parallel",
@@ -446,6 +507,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_TIMEOUT_S,
         metavar="S",
         help=f"each attempt's time limit in seconds (default {DEFAULT_TIMEOUT_S:.0f})",
+    )
+    batch_run.add_argument(
+        "--world-seed",
+        type=int,
+        default=0,
+        metavar="N",
+        help="picks each task's world per rep from its worlds.json; the same seed, the same worlds "
+        "(default 0)",
     )
     batch_run.add_argument("--dry-run", action="store_true", help="show the plan and stop")
     batch_run.add_argument("--yes", action="store_true", help="start without asking")
@@ -555,6 +624,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "gate" and not args.tasks and not args.stale:
+        parser.error("gate: name the tasks, or give --stale")
     args.argv = argv
     return args.handler(args)

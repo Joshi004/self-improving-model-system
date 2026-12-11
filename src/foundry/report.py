@@ -75,6 +75,12 @@ class Attempt:
         return str(self.entry["model"])
 
     @property
+    def world(self) -> str:
+        """The world it ran on: attempt.json's, else the one its entry was given, else `-` (an
+        attempt from before 3.4c, or one that never started)."""
+        return str((self.summary or {}).get("world") or self.entry.get("world") or "-")
+
+    @property
     def id(self) -> str | None:
         return self.entry.get("attemptId")
 
@@ -453,6 +459,7 @@ def render_list(chosen: list[Attempt], *, color: bool = False) -> str:
     nw = len(str(max(a.n for a in chosen)))
     tw = max(len(a.task) for a in chosen)
     mw = max(len(a.model) for a in chosen)
+    ww = max(len(a.world) for a in chosen)
     out = []
     for a in chosen:
         secs = f"{a.seconds:.1f} s" if a.seconds is not None else "-"
@@ -463,7 +470,7 @@ def render_list(chosen: list[Attempt], *, color: bool = False) -> str:
             note = "  (retried)"
         shown = a.shown_label
         out.append(
-            f"#{a.n:<{nw}}  {a.task:<{tw}}  {a.model:<{mw}}  {s.label(f'{shown:<5}') if shown != 'LOST' else s.warn(shown)}"
+            f"#{a.n:<{nw}}  {a.task:<{tw}}  {a.model:<{mw}}  {a.world:<{ww}}  {s.label(f'{shown:<5}') if shown != 'LOST' else s.warn(shown)}"
             f"  {secs:>8}  {a.entry.get('stack') or '-'}  {a.id or '-'}{s.dim(note)}"
         )
     out.append(s.dim("open one: uv run foundry show <attempt id> [--thinking]"))
@@ -602,11 +609,11 @@ def review_markdown(record: batch.Record, sample: Sample, *, today: str | None =
     lines += [f"- **Note:** {note}" for note in sample.notes]
     lines += ["", "## Checklist", "", CHECKLIST.rstrip(), "", "## Attempts", ""]
     lines.append(
-        "| # | attempt | task | model | label | your verdict | your note | Claude's note |"
+        "| # | attempt | task | model | world | label | your verdict | your note | Claude's note |"
     )
-    lines.append("|---|---|---|---|---|---|---|---|")
+    lines.append("|---|---|---|---|---|---|---|---|---|")
     for i, a in enumerate(sample.picks, 1):
-        lines.append(f"| {i} | `{a.id}` | {a.task} | {a.model} | {a.label} |  |  |  |")
+        lines.append(f"| {i} | `{a.id}` | {a.task} | {a.model} | {a.world} | {a.label} |  |  |  |")
     return "\n".join(lines) + "\n"
 
 

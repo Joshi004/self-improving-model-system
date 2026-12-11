@@ -35,6 +35,7 @@ def fake_command(home: Path, script: Path) -> batch.CommandFor:
             str(entry["n"]),
             "--script",
             str(script),
+            *(["--world", str(entry["world"])] if entry.get("world") else []),
             *(["--local"] if entry["local"] else []),
         ]
 

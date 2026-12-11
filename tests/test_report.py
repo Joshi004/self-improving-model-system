@@ -207,6 +207,18 @@ def test_a_retried_attempt_and_its_retry_each_count(tmp_path: Path) -> None:
     assert "(retried)" in listed and "(retry of #1)" in listed
 
 
+def test_each_attempt_shows_its_world(tmp_path: Path) -> None:
+    ran = summary("PASS") | {"world": "w012"}
+    before = {k: v for k, v in summary("FAIL").items() if k != "world"}  # from before 3.4c
+    record = make_batch(tmp_path, [TODO], [FLASH], 4, {1: ran, 2: before, 3: None, 4: None})
+    record.entries[2]["world"] = "w004"  # lost, but its entry was given a world
+    shown = {a.n: a.world for a in report.attempts(record, tmp_path / "runs")}
+    assert shown == {1: "w012", 2: "-", 3: "w004", 4: "-"}
+    listed = report.render_list(report.attempts(record, tmp_path / "runs")).splitlines()
+    assert "glm-5.3-flash  w012  PASS" in listed[0]
+    assert "glm-5.3-flash  -     FAIL" in listed[1]
+
+
 def test_a_batch_with_nothing_done_yet(tmp_path: Path) -> None:
     record = make_batch(tmp_path, [TODO], [FLASH], 2, {}, endedAt=None)
     rep = built(tmp_path, record)
@@ -356,7 +368,8 @@ def test_review_md_is_written_once_and_holds_the_table(tmp_path: Path) -> None:
     for a in sample.picks:
         assert f"`{a.id}`" in text
     assert (
-        "| # | attempt | task | model | label | your verdict | your note | Claude's note |" in text
+        "| # | attempt | task | model | world | label | your verdict | your note | Claude's note |"
+        in text
     )
     assert sum(1 for line in text.splitlines() if line.startswith("| ") and "`" in line) == 6
     # it may hold the owner's verdicts now: never written over without --force

@@ -10,8 +10,16 @@ The plan is every (task, model) pair K times, rep by rep: all pairs once, then a
 a batch stopped early still covers every pair. `--tasks` takes task ids and shell-style patterns
 (`todo/*`, `todo/00[1-5]`).
 
+Worlds (3.4d): a task runs only on the worlds its gate found usable (tasks/<env>/<id>/worlds.json,
+src/foundry/gates.py); the plan refuses a task whose worlds.json is missing, out of date or flagged.
+Each (task, rep) gets one of those worlds, picked by `pick_world` from the batch's world seed
+(`--world-seed`, recorded; default 0), so every model at one rep runs on the same world, and two
+batches with the same seed (a quick batch's glm-5.3 × 5 and glm-5.3-flash × 3) line up. Each entry
+records its world, the traps that world has and whether the task is already done there (`alreadyDone`:
+the untouched world PASSes, so the right answer is to change nothing); a retry keeps all three.
+
 Each attempt is a child `foundry run <task> --model M --stack S --batch <batch>:<n> --attempt-id
-<id> (--image <tag> | --host)`: the single-attempt path, with its lock, labels, files and its Ctrl-C
+<id> --world W (--image <tag> | --host)`: the single-attempt path, with its lock, labels, files and its Ctrl-C
 and timeout handling. The batch only plans, schedules and records. It names each attempt's id
 before starting it, so it always knows which runs/<attempt>/ belongs to which entry. A child's
 terminal output goes to batches/<batch>/console/<n>.log.
@@ -40,7 +48,7 @@ child that outlives a killed batch is watched by its pid on resume.
 from __future__ import annotations
 
 import fcntl
-import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -57,11 +65,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, Protocol, Self
 
-from foundry import container, report, stacks
+from foundry import container, gates, report, stacks
 from foundry.attempt import DEFAULT_TIMEOUT_S, RunnerError, attempt_id, check_node
 from foundry.models import ModelChoiceError, choose_model
 from foundry.provenance import HARNESS_DIR, env_hash, git_pin, harness_pin, harness_warnings
-from foundry.task import ROOT, Task, TaskError, load_task, task_dirs
+from foundry.task import ROOT, Task, TaskError, load_task, task_ids
+from foundry.task import match_tasks as task_match
 
 BATCHES = "batches"
 RUNS = "runs"
@@ -113,19 +122,12 @@ def _now() -> str:
 # --- the plan -------------------------------------------------------------------------------------
 
 
-def task_ids(root: Path = ROOT) -> list[str]:
-    return [f"{d.parent.name}/{d.name}" for d in task_dirs(root)]
-
-
 def match_tasks(patterns: list[str], known: list[str]) -> list[str]:
-    """Task ids matching any of the patterns, in id order; a pattern matching nothing is refused."""
-    chosen: set[str] = set()
-    for pattern in patterns:
-        found = [t for t in known if fnmatch.fnmatchcase(t, pattern)]
-        if not found:
-            raise BatchError(f"--tasks {pattern!r}: matches no task (tasks: {', '.join(known)})")
-        chosen.update(found)
-    return sorted(chosen)
+    """task.match_tasks, its refusal named after --tasks."""
+    try:
+        return task_match(patterns, known)
+    except TaskError as err:
+        raise BatchError(f"--tasks {err}") from err
 
 
 @dataclass(frozen=True)
@@ -133,10 +135,22 @@ class PlanTask:
     id: str
     env: str
     hash: str
+    # the usable worlds and their traps, from the task's worlds.json; None: on w000 (tests only)
+    worlds: gates.PlanWorlds | None = None
 
     @classmethod
-    def of(cls, task: Task) -> Self:
-        return cls(task.id, task.env, task.hash)
+    def of(cls, task: Task, worlds: gates.PlanWorlds | None = None) -> Self:
+        return cls(task.id, task.env, task.hash, worlds)
+
+
+def pick_world(seed: int, task_id: str, usable: tuple[str, ...], rep: int) -> str:
+    """The world of a task's rep: its usable worlds in an order fixed by the seed and the task (sha256,
+    so no Python version changes it), the rep-th one, round again after the last. The same for every
+    model and every batch with this seed; distinct worlds while K is at most the usable count."""
+    order = sorted(
+        usable, key=lambda w: hashlib.sha256(f"{seed}:{task_id}:{w}".encode()).hexdigest()
+    )
+    return order[(rep - 1) % len(order)]
 
 
 @dataclass(frozen=True)
@@ -155,7 +169,12 @@ def new_entry(
     slot: int | None = None,
     retry_of: int | None = None,
     because: str | None = None,
+    world: str | None = None,
+    traps: list[str] | None = None,
+    already_done: bool | None = None,
 ) -> dict[str, Any]:
+    """A pending entry. From an entry dict (a retry), its task, model, world, traps and alreadyDone
+    are kept."""
     t = task if isinstance(task, dict) else {"task": task.id, "env": task.env}
     m = model if isinstance(model, dict) else {"model": model.name, "local": model.local}
     return {
@@ -165,6 +184,12 @@ def new_entry(
         "model": m["model"],
         "local": m["local"],
         "rep": rep,
+        # the world the attempt resets to (None: w000, a batch from before 3.4d) and the traps the
+        # task's gate found on it, for 3.7's split of pass rates over worlds with and without them
+        "world": world if world is not None else t.get("world"),
+        "traps": traps if traps is not None else t.get("traps"),
+        # the untouched world already PASSes: nothing to do (None: no worlds, as for world)
+        "alreadyDone": already_done if already_done is not None else t.get("alreadyDone"),
         # the first entry of its line of retries: retries are counted per slot
         "slot": slot or n,
         "retryOf": retry_of,
@@ -183,13 +208,30 @@ def new_entry(
     }
 
 
-def plan_entries(tasks: list[PlanTask], models: list[PlanModel], k: int) -> list[dict[str, Any]]:
-    """Every (task, model) pair K times, rep by rep."""
+def plan_entries(
+    tasks: list[PlanTask], models: list[PlanModel], k: int, seed: int = 0
+) -> list[dict[str, Any]]:
+    """Every (task, model) pair K times, rep by rep; each (task, rep) on one world (pick_world)."""
     entries: list[dict[str, Any]] = []
     for rep in range(1, k + 1):
         for task in tasks:
+            world, traps, done = None, None, None
+            if task.worlds is not None:
+                world = pick_world(seed, task.id, task.worlds.usable, rep)
+                traps = list(task.worlds.traps.get(world, ()))
+                done = world in task.worlds.already_done
             for model in models:
-                entries.append(new_entry(len(entries) + 1, task, model, rep))
+                entries.append(
+                    new_entry(
+                        len(entries) + 1,
+                        task,
+                        model,
+                        rep,
+                        world=world,
+                        traps=traps,
+                        already_done=done,
+                    )
+                )
     return entries
 
 
@@ -372,6 +414,8 @@ def child_command(record: Record, entry: dict[str, Any], stack: stacks.Stack) ->
         "--attempt-id",
         str(entry["attemptId"]),
     ]
+    if entry.get("world"):
+        command += ["--world", str(entry["world"])]
     if entry["local"]:
         return [*command, "--host"]
     return [*command, "--image", str(record.data["image"]["tag"])]
@@ -698,15 +742,25 @@ class Plan:
     models: list[PlanModel]
     k: int
     entries: list[dict[str, Any]]
+    seed: int = 0
 
 
-def make_plan(task_patterns: list[str], model_names: list[str], k: int, root: Path = ROOT) -> Plan:
+WorldsFor = Callable[[Task, Path], gates.PlanWorlds]
+
+
+def make_plan(
+    task_patterns: list[str],
+    model_names: list[str],
+    k: int,
+    root: Path = ROOT,
+    *,
+    seed: int = 0,
+    worlds_for: WorldsFor = gates.plan_worlds,
+) -> Plan:
     if k < 1:
         raise BatchError("-k must be 1 or more")
     try:
-        tasks = [
-            PlanTask.of(load_task(t, root)) for t in match_tasks(task_patterns, task_ids(root))
-        ]
+        loaded = [load_task(t, root) for t in match_tasks(task_patterns, task_ids(root))]
     except TaskError as err:
         raise BatchError(str(err)) from err
     names: list[str] = []
@@ -719,7 +773,20 @@ def make_plan(task_patterns: list[str], model_names: list[str], k: int, root: Pa
         models = [PlanModel(c.name, not c.remote) for c in (choose_model(n) for n in names)]
     except ModelChoiceError as err:
         raise BatchError(str(err)) from err
-    return Plan(tasks, models, k, plan_entries(tasks, models, k))
+    # last, so a mistyped model is named before a task's gate is
+    tasks, refused = [], []
+    for task in loaded:
+        try:
+            tasks.append(PlanTask.of(task, worlds_for(task, root)))
+        except gates.GateError as err:
+            refused.append(str(err))
+    if refused:
+        raise BatchError(
+            "a task runs only on the worlds its gate checked:\n  "
+            + "\n  ".join(refused)
+            + "\nbring them up to date: uv run foundry gate --stale"
+        )
+    return Plan(tasks, models, k, plan_entries(tasks, models, k, seed), seed)
 
 
 def describe_plan(plan: Plan, parallel: int, batch_id: str) -> list[str]:
@@ -733,6 +800,10 @@ def describe_plan(plan: Plan, parallel: int, batch_id: str) -> list[str]:
             for m in plan.models
         ),
         f"  attempts:  {len(plan.entries)}: each of the {pairs} task × model pairs {plan.k} times",
+        f"  worlds:    seed {plan.seed}; usable per task: "
+        + ", ".join(
+            f"{t.id} {len(t.worlds.usable) if t.worlds else '- (w000)'}" for t in plan.tasks
+        ),
         f"  at once:   {parallel}; stacks: "
         + ", ".join(f"{env} ×{n}" for env, n in stack_counts(plan.entries, parallel).items()),
     ]
@@ -783,6 +854,7 @@ def run(
     *,
     parallel: int = DEFAULT_PARALLEL,
     timeout: float = DEFAULT_TIMEOUT_S,
+    world_seed: int = 0,
     dry_run: bool = False,
     yes: bool = False,
     command_line: str = "",
@@ -793,7 +865,7 @@ def run(
     """`foundry batch run`: plan, ask, record, prepare, run; the exit code."""
     if parallel < 1:
         raise BatchError("--parallel must be 1 or more")
-    plan = make_plan(task_patterns, model_names, k, home)
+    plan = make_plan(task_patterns, model_names, k, home, seed=world_seed)
     batch_id = new_batch_id()
     sims = git_pin(home)
     harness = {**git_pin(HARNESS_DIR), "pinned": harness_pin(home)}
@@ -815,9 +887,19 @@ def run(
             "command": command_line,
             "createdAt": _now(),
             "endedAt": None,
-            "tasks": [{"id": t.id, "env": t.env, "hash": t.hash} for t in plan.tasks],
+            "tasks": [
+                {
+                    "id": t.id,
+                    "env": t.env,
+                    "hash": t.hash,
+                    # the task's worlds.json the worlds were picked from (sha256 of the file)
+                    "worlds": t.worlds.hash if t.worlds else None,
+                }
+                for t in plan.tasks
+            ],
             "models": [{"name": m.name, "local": m.local} for m in plan.models],
             "k": plan.k,
+            "worldSeed": plan.seed,
             "parallel": parallel,
             "timeoutS": timeout,
             "sims": sims,
@@ -851,11 +933,20 @@ def resume(
         changed: list[str] = []
         for t in record.data["tasks"]:
             try:
-                now = load_task(t["id"], home).hash
+                task = load_task(t["id"], home)
             except TaskError as err:
                 raise BatchError(str(err)) from err
-            if now != t["hash"]:
+            if task.hash != t["hash"]:
                 changed.append(f"task {t['id']} changed since the batch started")
+            if t.get("worlds"):
+                # the entries keep the worlds they were given; say when the gate's view moved
+                stale = gates.stale(task, home)
+                if stale:
+                    changed.append(
+                        f"task {t['id']}'s worlds.json is out of date: {'; '.join(stale)}"
+                    )
+                elif gates.worlds_hash(task) != t["worlds"]:
+                    changed.append(f"task {t['id']}'s worlds.json changed since the batch started")
         for env, recorded in record.data["envs"].items():
             if env_hash(env, home) != recorded:
                 changed.append(f"envs/{env}/ changed since the batch started (its stacks restart)")

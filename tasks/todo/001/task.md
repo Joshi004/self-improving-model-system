@@ -22,3 +22,5 @@
 **Date:** the runner stamps the prompt with the world's today (`[Current local time: Thursday 2026-12-03 10:00:00 ...]`), never the machine's, so the task means the same on any day it runs (`foundry/runner/clock.ts`).
 
 **Verifier:** `verifier.py` decides the targets and expects `done = true` on each; the shared `world.check` (`src/sims/verify`) fails any other change. **Gates:** `gates.json` (3 correct cases, 7 near misses), run by `uv run pytest tests/test_task_gates.py`.
+
+**Worlds:** `solution.py` holds the reference solution (`solve`: complete the open Home tasks due before today) and two wrong ones, the traps: `wrong_due_today_counts` (due today counted as overdue) and `wrong_any_list` (any list, not only Home). They act only through the MCP tools, so they run on any world. `uv run foundry gate todo/001` runs them on all 50 worlds and writes `worlds.json`: the worlds the task fits (48; w007 and w018 have no overdue open Home task) and the traps each has. Batches run the task only on those worlds. Gate it again after changing the task, its verifier, its solutions or the env (`uv run foundry gate --stale`).

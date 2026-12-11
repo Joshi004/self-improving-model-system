@@ -4,6 +4,7 @@
     harness_pin()       the harness commit SIMS's own HEAD pins (the submodule entry)
     harness_warnings()  what is off about the harness checkout, for control to print
     env_hash(env)       sha256 over envs/<env>/'s files and the verifier library, as they are on disk
+    verdict_hash(env)   sha256 over the env's parts that can change a verdict (a task's worlds.json, 3.4d)
     files_hash(paths)   the same over any paths (the runner image's code, src/foundry/container.py)
 
 Git is only read here (rev-parse, status, ls-tree, ls-files). An env hash describes the env code on disk. A
@@ -14,7 +15,9 @@ stack started by `foundry stack up` carries the hash it was started from (src/fo
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +27,10 @@ HARNESS_DIR = ROOT / "vendor" / "qvac-harness"
 # Code outside envs/<env>/ that an env's containers run: control mounts the verifier library and imports
 # it once at start, so a stack started before a library change runs the old code.
 SHARED_ENV_CODE = ("src/sims/verify",)
+# The parts of envs/<env>/ that can change a verdict: what a reset loads, what the tools do, what control
+# checks. Not the page, the README or the tests; and of worlds/ only the world files, so a comment edited
+# in the generator or its word lists doesn't make every task's worlds.json stale (found in 3.4c).
+VERDICT_PARTS = ("db", "backend", "mcp", "control", "verify.toml")
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -90,8 +97,30 @@ def env_hash(env: str, root: Path = ROOT) -> str | None:
     return files_hash([f"envs/{env}", *SHARED_ENV_CODE], root)
 
 
-def files_hash(paths: list[str], root: Path = ROOT) -> str | None:
-    """`sha256:<hex>` over every file git would track under `paths` (tracked or new, not ignored).
+def verdict_hash(env: str, root: Path = ROOT) -> str | None:
+    """`sha256:<hex>` over the env's VERDICT_PARTS and its world files (`worlds/wNNN.sql`).
+
+    The world files are picked by name here, not by a git glob: a glob that matched nothing (git run with
+    GIT_LITERAL_PATHSPECS, say) would hash nothing and look unchanged. None when there is no world file
+    or git cannot list them.
+    """
+    world = re.compile(rf"^envs/{re.escape(env)}/worlds/w[0-9]{{3}}\.sql$")
+    if files_hash([f"envs/{env}/worlds"], root, keep=world.match) is None:
+        return None
+    parts = [f"envs/{env}/{part}" for part in VERDICT_PARTS]
+    worlds_dir = f"envs/{env}/worlds/"
+    return files_hash(
+        [*parts, f"envs/{env}/worlds"],
+        root,
+        keep=lambda name: not name.startswith(worlds_dir) or bool(world.match(name)),
+    )
+
+
+def files_hash(
+    paths: list[str], root: Path = ROOT, keep: Callable[[str], Any] | None = None
+) -> str | None:
+    """`sha256:<hex>` over every file git would track under `paths` (tracked or new, not ignored), and
+    only those whose repo path `keep` accepts, when it is given.
 
     Each file adds its path and its bytes, in path order, so a rename changes the hash too.
     None when git cannot list them or finds no file.
@@ -102,7 +131,7 @@ def files_hash(paths: list[str], root: Path = ROOT) -> str | None:
         )
     except (OSError, subprocess.CalledProcessError):
         return None
-    names = sorted({p for p in listed.split("\0") if p})
+    names = sorted({p for p in listed.split("\0") if p and (keep is None or keep(p))})
     if not names:
         return None
     digest = hashlib.sha256()

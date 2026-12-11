@@ -1,10 +1,10 @@
 """A stand-in for `foundry run` in batch tests (tests/test_batch.py): no Docker, no model.
 
-    python fake_run.py --home H --env E --stack S --attempt-id ID --n N --script FILE
+    python fake_run.py --home H --env E --stack S --attempt-id ID --n N --script FILE [--world W]
 
 Like `foundry run`, it holds the stack's lock for the whole attempt (exit 4 when the stack is busy),
-writes runs/<id>/attempt.json and exits 0 PASS, 2 FAIL or 3 INFRA; SIGTERM ends it as INFRA, as
-Ctrl-C does a real run. What it does is scripted per batch entry in FILE (JSON):
+writes runs/<id>/attempt.json (with its world, as a real run records it) and exits 0 PASS, 2 FAIL
+or 3 INFRA; SIGTERM ends it as INFRA, as Ctrl-C does a real run. What it does is scripted per batch entry in FILE (JSON):
     {"<n>": {"exit": 0|1|2|3|4, "sleep": seconds, "ignore_term": bool, "once": bool}}
 `once`: only the entry's first start follows the script; later starts pass. Each attempt appends
 {n, stack, start, end, local} to H/spans.jsonl, so a test can check what ran side by side.
@@ -28,6 +28,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     for name in ("--home", "--env", "--stack", "--attempt-id", "--n", "--script"):
         parser.add_argument(name, required=True)
+    parser.add_argument("--world")
     parser.add_argument("--local", action="store_true")
     args = parser.parse_args()
     home = Path(args.home)
@@ -58,7 +59,13 @@ def main() -> int:
     def finish(code: int) -> int:
         end = time.time()
         (folder / "attempt.json").write_text(
-            json.dumps({"label": LABEL[code], "durationMs": int((end - start) * 1000)})
+            json.dumps(
+                {
+                    "label": LABEL[code],
+                    "durationMs": int((end - start) * 1000),
+                    "world": args.world or "w000",
+                }
+            )
         )
         with (home / "spans.jsonl").open("a") as out:
             out.write(

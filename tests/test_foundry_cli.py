@@ -51,3 +51,43 @@ def test_a_command_is_required() -> None:
     with pytest.raises(SystemExit) as exit_:
         main([])
     assert exit_.value.code != 0
+
+
+def test_gate_needs_tasks_or_stale(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exit_:
+        main(["gate"])
+    assert exit_.value.code == 2
+    assert "name the tasks, or give --stale" in capsys.readouterr().err
+
+
+def test_gate_refuses_a_pattern_that_matches_no_task(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["gate", "mail/*"]) == 1
+    assert "'mail/*': matches no task" in capsys.readouterr().err
+
+
+def test_gate_stale_has_nothing_to_do_when_every_worlds_json_is_fresh(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The shipped tasks' worlds.json are committed fresh (tests/test_task_gates.py checks it)."""
+    assert main(["gate", "--stale", "todo/*"]) == 0
+    assert capsys.readouterr().out == "every worlds.json is fresh: nothing to do\n"
+
+
+def test_gate_refuses_tasks_of_two_envs_on_one_stack(monkeypatch: pytest.MonkeyPatch) -> None:
+    import dataclasses
+
+    from foundry import gates
+
+    said: list[str] = []
+    load = gates.load_task
+
+    def two_envs(task_id: str, root: object = ROOT) -> object:
+        task = load("todo/001", root)
+        if task_id == "todo/001":
+            return task
+        return dataclasses.replace(task, id="calendar/001", env="calendar")
+
+    monkeypatch.setattr(gates, "load_task", two_envs)
+    code = gates.run_gate(["todo/001", "calendar/001"], stack_name="todo-s1", say=said.append)
+    assert code == 1
+    assert said == ["foundry gate: --stack names one stack; these tasks are in calendar, todo"]
